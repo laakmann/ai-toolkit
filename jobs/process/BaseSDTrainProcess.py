@@ -6,6 +6,7 @@ import json
 import random
 import shutil
 from collections import OrderedDict
+from datetime import datetime, timezone
 import os
 import re
 import traceback
@@ -581,6 +582,43 @@ class BaseSDTrainProcess(BaseTrainProcess):
             'epoch': self.epoch_num,
         })
         return info
+
+    def archive_run_config(self):
+        """Snapshot the config this run will actually use.
+
+        The UI's config-history view pairs these snapshots with the run's
+        start step, so changes can be reconstructed after logs are rotated or
+        deleted. Archiving is best-effort: it must never stop a training run.
+        """
+        if not self.accelerator.is_main_process:
+            return None
+        try:
+            archive_dir = os.path.join(self.save_root, 'configs')
+            os.makedirs(archive_dir, exist_ok=True)
+            created_at = datetime.now(timezone.utc)
+            filename = created_at.strftime('%Y%m%d-%H%M%S-%f') + '.json'
+            archive_path = os.path.join(archive_dir, filename)
+            payload = {
+                'created_at': created_at.isoformat(),
+                'job_name': self.job.name,
+                'process_name': self.name,
+                'start_step': self.step_num,
+                'configured_steps': self.train_config.steps,
+                'config': self.job.raw_config,
+            }
+            with open(archive_path, 'w') as f:
+                json.dump(payload, f, indent=2, default=str)
+            # The marker lets the UI pair a log with its archive even when the
+            # log dump is truncated or the log format changes upstream.
+            marker = {
+                'start_step': self.step_num,
+                'archive': os.path.join('configs', filename),
+            }
+            print_acc(f'[AITK_RUN] {json.dumps(marker)}')
+            return archive_path
+        except Exception as e:
+            print_acc(f'[AITK_RUN] failed to archive run config: {e}')
+            return None
 
     def clean_up_saves(self):
         if not self.accelerator.is_main_process:
@@ -2766,6 +2804,8 @@ class BaseSDTrainProcess(BaseTrainProcess):
         # TRAIN LOOP
         ###################################################################
 
+        # Persist the effective config and start step for the history view.
+        self.archive_run_config()
 
         start_step_num = self.step_num
         did_first_flush = False
