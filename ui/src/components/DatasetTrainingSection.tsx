@@ -36,6 +36,9 @@ interface AuxLossRule {
   minCosKey?: keyof DatasetConfig;
   globalBlock: 'face_id' | 'depth_consistency' | 'train';
   globalWeightKey: string;
+  /** Global min/max keys for train-block rules. */
+  globalMinKey?: string;
+  globalMaxKey?: string;
 }
 
 const AUX_LOSSES: AuxLossRule[] = [
@@ -109,6 +112,19 @@ const AUX_LOSSES: AuxLossRule[] = [
     maxKey: 'latent_perceptual_loss_max_t',
     globalBlock: 'train',
     globalWeightKey: 'latent_perceptual_loss_weight',
+    globalMinKey: 'latent_perceptual_loss_min_t',
+    globalMaxKey: 'latent_perceptual_loss_max_t',
+  },
+  {
+    key: 'augmentation_restoration',
+    label: 'Augmentation restoration',
+    weightKey: 'augmentation_restoration_loss_weight',
+    minKey: 'augmentation_restoration_loss_min_t',
+    maxKey: 'augmentation_restoration_loss_max_t',
+    globalBlock: 'train',
+    globalWeightKey: 'augmentation_restoration_loss_weight',
+    globalMinKey: 'augmentation_restoration_loss_min_t',
+    globalMaxKey: 'augmentation_restoration_loss_max_t',
   },
 ];
 
@@ -273,8 +289,7 @@ export default function DatasetTrainingSection({
     const datasetKey = key === 'min' ? rule.minKey : key === 'max' ? rule.maxKey : rule.minCosKey;
     if (!datasetKey) return null;
     if (rule.globalBlock === 'train') {
-      const trainKey =
-        key === 'min' ? 'latent_perceptual_loss_min_t' : key === 'max' ? 'latent_perceptual_loss_max_t' : null;
+      const trainKey = key === 'min' ? rule.globalMinKey : key === 'max' ? rule.globalMaxKey : null;
       return trainKey ? toNumber((train as any)[trainKey]) : null;
     }
     if (rule.globalBlock === 'depth_consistency') {

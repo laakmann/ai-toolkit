@@ -499,6 +499,24 @@ class TrainConfig:
         self.latent_perceptual_loss_max_t: float = float(kwargs.get('latent_perceptual_loss_max_t', 0.5))
         self.latent_perceptual_encoder: str = kwargs.get('latent_perceptual_encoder', 'auto')
         self.latent_perceptual_preview_every: int = int(kwargs.get('latent_perceptual_preview_every', 500))
+        # Bounded clean-target loss paired with dataset augmentations. The
+        # weight is the global default; a dataset can override it. A value of
+        # zero disables the loss, so existing configs are unaffected.
+        self.augmentation_restoration_loss_weight: float = float(
+            kwargs.get('augmentation_restoration_loss_weight', 0.0)
+        )
+        self.augmentation_restoration_loss_min_t: float = float(
+            kwargs.get('augmentation_restoration_loss_min_t', 0.0)
+        )
+        self.augmentation_restoration_loss_max_t: float = float(
+            kwargs.get('augmentation_restoration_loss_max_t', 0.5)
+        )
+        if self.augmentation_restoration_loss_weight < 0.0:
+            raise ValueError('train.augmentation_restoration_loss_weight must be zero or greater')
+        if not (0.0 <= self.augmentation_restoration_loss_min_t <= self.augmentation_restoration_loss_max_t <= 1.0):
+            raise ValueError(
+                'train.augmentation_restoration_loss_min_t/max_t must satisfy 0 <= min_t <= max_t <= 1'
+            )
         self.num_train_timesteps = kwargs.get('num_train_timesteps', 1000)
         # automatically adapte the vae scaling based on the image norm
         self.adaptive_scaling_factor = kwargs.get('adaptive_scaling_factor', False)
@@ -1248,6 +1266,15 @@ class DatasetConfig:
         self.latent_perceptual_loss_weight: Union[float, None] = kwargs.get('latent_perceptual_loss_weight', None)
         self.latent_perceptual_loss_min_t: Union[float, None] = kwargs.get('latent_perceptual_loss_min_t', None)
         self.latent_perceptual_loss_max_t: Union[float, None] = kwargs.get('latent_perceptual_loss_max_t', None)
+        self.augmentation_restoration_loss_weight: Union[float, None] = kwargs.get(
+            'augmentation_restoration_loss_weight', None
+        )
+        self.augmentation_restoration_loss_min_t: Union[float, None] = kwargs.get(
+            'augmentation_restoration_loss_min_t', None
+        )
+        self.augmentation_restoration_loss_max_t: Union[float, None] = kwargs.get(
+            'augmentation_restoration_loss_max_t', None
+        )
         self.perceptual_restrict_to_body: Union[bool, None] = kwargs.get('perceptual_restrict_to_body', None)
         self.loss_split: Union[str, None] = kwargs.get('loss_split', None)
         if self.loss_split is not None and self.loss_split not in ('diffusion_depth', 'sum'):

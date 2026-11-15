@@ -111,6 +111,19 @@ export const AUGMENTATION_PRESETS: AugmentationPreset[] = [
     ],
   },
   {
+    key: 'restoration',
+    label: 'De-artifact (restoration)',
+    description:
+      'Degradations the augmentation restoration loss can undo: downscale, compression, noise, and blur. No geometric warps, so the clean target stays aligned.',
+    entries: [
+      { method: 'Downscale', params: { scale_range: [0.6, 0.9], p: 0.4 } },
+      { method: 'ImageCompression', params: { quality_range: [50, 90], p: 0.3 } },
+      { method: 'GaussNoise', params: { var_limit: [3, 15], p: 0.3 } },
+      { method: 'GaussianBlur', params: { blur_limit: [3, 3], p: 0.15 } },
+      { method: 'Defocus', params: { radius: [1, 2], p: 0.15 } },
+    ],
+  },
+  {
     key: 'geometric',
     label: 'Geometric',
     description: 'Mild warps and shifts. Spatial ops are replayed onto control images when replay_transforms is on.',

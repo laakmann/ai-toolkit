@@ -425,6 +425,14 @@ export default function DatasetAugmentationsSection({
                 </div>
               )}
 
+              {entries.length > 0 && (
+                <p className="mt-2 text-[11px] text-gray-500">
+                  Pair degradations with <span className="text-gray-300">Augmentation Restoration</span> in Auxiliary
+                  Losses so the model learns to remove them instead of reproducing them. Avoid geometric transforms
+                  when using that loss.
+                </p>
+              )}
+
               {onShuffleChange && entries.length > 0 && (
                 <div className="mt-2">
                   <Checkbox

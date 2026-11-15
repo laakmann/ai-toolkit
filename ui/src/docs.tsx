@@ -462,6 +462,29 @@ const docs: { [key: string]: ConfigDoc } = {
     title: 'Guidance Loss Target',
     description: <>For contrastive guidance loss, this is the target CGF to amplify predictions to.</>,
   },
+  'train.augmentation_restoration_loss_weight': {
+    title: 'Augmentation Restoration Loss',
+    description: (
+      <>
+        Adds a separate, bounded MSE between the model&apos;s x0 prediction and the unaugmented image. The main
+        diffusion loss still targets the augmented image, so this term teaches the model to see through noise, blur,
+        and compression instead of reproducing them. It requires at least one dataset with augmentations and only runs
+        for flow-matching / x0 models. Geometric transforms are not recommended because they move the image away from
+        the clean target. Start with a weight of 0.1–0.5 and max t around 0.5. A per-dataset weight overrides the
+        global value; zero disables it for that dataset.
+      </>
+    ),
+  },
+  'datasets.augmentation_restoration_loss_weight': {
+    title: 'Augmentation Restoration Weight (per dataset)',
+    description: (
+      <>
+        Overrides the global augmentation restoration weight for this dataset. Leave empty to inherit the global
+        value. Set to 0 to opt this dataset out. The loss only applies to samples that have an unaugmented target, so
+        this dataset must also have augmentations enabled.
+      </>
+    ),
+  },
   'datasets.caption_dropout_rate': {
     title: 'Caption Dropout Rate',
     description: (

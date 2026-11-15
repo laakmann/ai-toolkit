@@ -45,7 +45,7 @@ from diffusers import EMAModel
 import math
 from toolkit.train_tools import precondition_model_outputs_flow_match
 from toolkit.models.diffusion_feature_extraction import DiffusionFeatureExtractor, load_dfe
-from toolkit.util.losses import wavelet_loss, stepped_loss, band_loss
+from toolkit.util.losses import wavelet_loss, stepped_loss, band_loss, augmentation_restoration_loss
 from toolkit.loss_split import resolve_loss_split
 from toolkit.latent_perceptual import is_supported_arch
 import torch.nn.functional as F
@@ -122,6 +122,7 @@ class SDTrainer(BaseSDTrainProcess):
         self._latent_perceptual_import_failed = False
         self._latent_perceptual_unsupported_warned = False
         self._latent_perceptual_shape_warned = False
+        self._augmentation_restoration_warned = False
         self._video_perceptual_decoder = None
         self._dataset_series_key_by_id = {}
         self._dataset_sequence_by_series_key = {}
@@ -1075,6 +1076,124 @@ class SDTrainer(BaseSDTrainProcess):
         self.additional_logs['loss/latent_perceptual'] = float(lp_loss.detach().mean().item())
         self.additional_logs['loss/latent_perceptual_applied'] = float(weighted_loss.detach().item())
         return weighted_loss
+
+    def _compute_augmentation_restoration_loss(
+        self,
+        noise_pred: torch.Tensor,
+        noisy_latents: torch.Tensor,
+        timesteps: torch.Tensor,
+        batch: 'DataLoaderBatchDTO',
+    ) -> torch.Tensor:
+        """Clean-target MSE for augmented inputs.
+
+        The main diffusion loss still targets the augmented image. This term
+        additionally asks the x0 prediction to match the unaugmented image, so
+        the model learns to see through noise/blur/compression instead of
+        reproducing it. Unlike `loss_target: unaugmented`, the target is
+        bounded and no sigma^-2 weighting is used.
+        """
+        global_weight = float(
+            getattr(self.train_config, 'augmentation_restoration_loss_weight', 0.0) or 0.0
+        )
+        weights_list = getattr(batch, 'augmentation_restoration_loss_weight_list', None) or []
+        if global_weight <= 0.0 and not any(v is not None and v > 0 for v in weights_list):
+            return torch.zeros((), device=self.device_torch, dtype=torch.float32)
+
+        if len(noise_pred.shape) != 4:
+            if not self._augmentation_restoration_warned:
+                self._augmentation_restoration_warned = True
+                print_acc('Augmentation restoration loss disabled: it only supports 4D image latents.')
+            return torch.zeros((), device=self.device_torch, dtype=torch.float32)
+
+        clean_tensor = getattr(batch, 'unaugmented_tensor', None)
+        clean_mask = getattr(batch, 'unaugmented_mask', None)
+        if clean_tensor is None or clean_mask is None:
+            if not self._augmentation_restoration_warned:
+                self._augmentation_restoration_warned = True
+                print_acc(
+                    'Augmentation restoration loss disabled: no dataset has augmentations, '
+                    'so there is no clean target to compare against.'
+                )
+            return torch.zeros((), device=self.device_torch, dtype=torch.float32)
+
+        bs = noise_pred.shape[0]
+        num_train_ts = float(self.sd.noise_scheduler.config.num_train_timesteps)
+        t_01 = (timesteps.float() / num_train_ts).to(noise_pred.device)
+        global_min_t = float(getattr(self.train_config, 'augmentation_restoration_loss_min_t', 0.0))
+        global_max_t = float(getattr(self.train_config, 'augmentation_restoration_loss_max_t', 1.0))
+
+        def _values(list_name: str, fallback):
+            values = getattr(batch, list_name, None) or [None] * bs
+            return torch.tensor(
+                [float(v) if v is not None else fallback for v in values],
+                device=t_01.device,
+                dtype=t_01.dtype,
+            )
+
+        weights = _values('augmentation_restoration_loss_weight_list', global_weight)
+        min_vals = _values('augmentation_restoration_loss_min_t_list', global_min_t)
+        max_vals = _values('augmentation_restoration_loss_max_t_list', global_max_t)
+
+        t_mask = ((t_01 >= min_vals) & (t_01 <= max_vals)).float()
+        sample_weights = t_mask * weights * clean_mask.to(device=t_01.device, dtype=t_01.dtype)
+        if sample_weights.sum().item() < 1e-8:
+            return torch.zeros((), device=self.device_torch, dtype=torch.float32)
+
+        if self.sd.x0_pred:
+            x0_pred = noise_pred
+        elif self.sd.is_flow_matching:
+            t_expand = t_01.view(-1, 1, 1, 1)
+            x0_pred = noisy_latents - t_expand * noise_pred
+        else:
+            alphas_cumprod = self.sd.noise_scheduler.alphas_cumprod.to(
+                device=timesteps.device,
+                dtype=noisy_latents.dtype,
+            )
+            alpha_bar = alphas_cumprod[timesteps.long()].view(-1, 1, 1, 1)
+            sqrt_alpha_bar = alpha_bar.sqrt()
+            sqrt_one_minus_alpha_bar = (1.0 - alpha_bar).sqrt()
+            if getattr(self.sd, 'prediction_type', None) == 'v_prediction':
+                x0_pred = sqrt_alpha_bar * noisy_latents - sqrt_one_minus_alpha_bar * noise_pred
+            else:
+                x0_pred = (noisy_latents - sqrt_one_minus_alpha_bar * noise_pred) / sqrt_alpha_bar.clamp(min=1e-8)
+
+        try:
+            with torch.no_grad():
+                clean_latents = self.sd.encode_images(clean_tensor)
+        except Exception as exc:
+            # This is an optional auxiliary loss, so a model-specific VAE
+            # failure must not abort the main training step.
+            if not self._augmentation_restoration_warned:
+                self._augmentation_restoration_warned = True
+                print_acc(
+                    'Augmentation restoration loss disabled: failed to encode the clean target '
+                    f'({type(exc).__name__}: {exc}).'
+                )
+            return torch.zeros((), device=self.device_torch, dtype=torch.float32)
+        if not torch.is_tensor(clean_latents):
+            if not self._augmentation_restoration_warned:
+                self._augmentation_restoration_warned = True
+                print_acc(
+                    'Augmentation restoration loss disabled: encode_images returned '
+                    f'{type(clean_latents).__name__} instead of a tensor.'
+                )
+            return torch.zeros((), device=self.device_torch, dtype=torch.float32)
+        clean_latents = clean_latents.to(device=noise_pred.device, dtype=noise_pred.dtype).detach()
+        if clean_latents.shape != x0_pred.shape:
+            if not self._augmentation_restoration_warned:
+                self._augmentation_restoration_warned = True
+                print_acc(
+                    'Augmentation restoration loss disabled: clean latents '
+                    f'{tuple(clean_latents.shape)} do not match the prediction {tuple(x0_pred.shape)}.'
+                )
+            return torch.zeros((), device=self.device_torch, dtype=torch.float32)
+
+        loss = augmentation_restoration_loss(x0_pred, clean_latents, sample_weights)
+        with torch.no_grad():
+            raw_mse = (x0_pred.detach().float() - clean_latents.float()).pow(2).mean()
+        self.additional_logs['loss/augmentation_restoration'] = float(raw_mse.item())
+        self.additional_logs['loss/augmentation_restoration_applied'] = float(loss.detach().item())
+        return loss
 
     def _compute_body_proportion_aux_loss(
         self,
@@ -2497,6 +2616,10 @@ class SDTrainer(BaseSDTrainProcess):
         loss = loss + vae_anchor_aux_loss
         latent_perceptual_aux_loss = self._compute_latent_perceptual_loss(noise_pred, noisy_latents, timesteps, batch)
         loss = loss + latent_perceptual_aux_loss
+        augmentation_restoration_aux_loss = self._compute_augmentation_restoration_loss(
+            noise_pred, noisy_latents, timesteps, batch
+        )
+        loss = loss + augmentation_restoration_aux_loss
         body_proportion_aux_loss = self._compute_body_proportion_aux_loss(noise_pred, noisy_latents, timesteps, batch)
         loss = loss + body_proportion_aux_loss
         landmark_aux_loss = self._compute_landmark_aux_loss(noise_pred, noisy_latents, timesteps, batch)

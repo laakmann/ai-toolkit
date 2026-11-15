@@ -152,3 +152,24 @@ def band_loss(pred, target, latents, noise, timesteps, is_flow_matching, schedul
     if pred.dim() == 5:
         loss = loss.view(n, shape[2], shape[1], *shape[-2:]).transpose(1, 2)
     return loss
+
+
+def augmentation_restoration_loss(x0_pred, clean_latents, sample_weights=None):
+    """Weighted MSE between an x0 prediction and the clean (unaugmented) latents.
+
+    This is deliberately a plain, bounded MSE. The target is a different image
+    than the one the noisy input was built from, so the x0 -> velocity
+    conversion (sigma^-2 weighting) used for source targets does not apply.
+
+    `sample_weights` holds the per-sample effective weight (already combining
+    the per-dataset override, the timestep window, and the clean-target mask).
+    The result is scaled by those weights, so a dataset at 0.5 contributes
+    more than one at 0.1, and items without a clean target contribute nothing.
+    """
+    diff = x0_pred.float() - clean_latents.float()
+    per_sample = diff.pow(2).mean(dim=tuple(range(1, diff.dim())))
+    if sample_weights is None:
+        return per_sample.mean()
+    weights = sample_weights.to(device=per_sample.device, dtype=per_sample.dtype)
+    active = (weights > 0).to(dtype=per_sample.dtype).sum().clamp(min=1.0)
+    return (per_sample * weights).sum() / active

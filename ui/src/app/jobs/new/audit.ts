@@ -65,6 +65,15 @@ interface AuxLossRule {
   /** Global block that must exist for a dataset override to have any effect. */
   globalBlock?: 'face_id' | 'depth_consistency' | 'train';
   globalWeightKey?: string;
+  /** Optional explicit global keys for train-block losses. */
+  globalMinKey?: string;
+  globalMaxKey?: string;
+  /**
+   * Train-block losses normally require a positive global weight before a
+   * dataset override can apply. Augmentation restoration instead treats the
+   * global weight as a default, so a dataset override is enough on its own.
+   */
+  allowOverrideWithoutGlobal?: boolean;
 }
 
 const AUX_LOSSES: AuxLossRule[] = [
@@ -138,6 +147,20 @@ const AUX_LOSSES: AuxLossRule[] = [
     maxKey: 'latent_perceptual_loss_max_t',
     globalBlock: 'train',
     globalWeightKey: 'latent_perceptual_loss_weight',
+    globalMinKey: 'latent_perceptual_loss_min_t',
+    globalMaxKey: 'latent_perceptual_loss_max_t',
+  },
+  {
+    key: 'augmentation_restoration',
+    label: 'Augmentation restoration',
+    weightKey: 'augmentation_restoration_loss_weight',
+    minKey: 'augmentation_restoration_loss_min_t',
+    maxKey: 'augmentation_restoration_loss_max_t',
+    globalBlock: 'train',
+    globalWeightKey: 'augmentation_restoration_loss_weight',
+    globalMinKey: 'augmentation_restoration_loss_min_t',
+    globalMaxKey: 'augmentation_restoration_loss_max_t',
+    allowOverrideWithoutGlobal: true,
   },
 ];
 
@@ -493,18 +516,22 @@ export function auditJobConfig({ config, arch }: AuditContext): AuditIssue[] {
 
       if (weight !== null && weight > 0) {
         if (rule.globalBlock === 'train') {
-          const globalWeight = asNumber((train as any)?.[rule.globalWeightKey || '']);
-          if (globalWeight === null || globalWeight <= 0) {
-            add({
-              id: `dataset.${index}.${rule.key}.global_gate`,
-              path: `datasets[${index}].${String(rule.weightKey)}`,
-              severity: 'warning',
-              section: label,
-              target,
-              title: `${rule.label} is gated off`,
-              message:
-                'train.latent_perceptual_loss_weight must be greater than zero before per-dataset latent perceptual weights can apply.',
-            });
+          // Some train-level losses let a dataset override enable the loss even
+          // when the global default is zero. Only warn when the loss truly needs
+          // a positive global weight.
+          if (!rule.allowOverrideWithoutGlobal) {
+            const globalWeight = asNumber((train as any)?.[rule.globalWeightKey || '']);
+            if (globalWeight === null || globalWeight <= 0) {
+              add({
+                id: `dataset.${index}.${rule.key}.global_gate`,
+                path: `datasets[${index}].${String(rule.weightKey)}`,
+                severity: 'warning',
+                section: label,
+                target,
+                title: `${rule.label} is gated off`,
+                message: `train.${rule.globalWeightKey || 'loss_weight'} must be greater than zero before per-dataset ${rule.label.toLowerCase()} weights can apply.`,
+              });
+            }
           }
         } else if (rule.globalBlock) {
           const globalBlock = (process as any)[rule.globalBlock];
@@ -693,6 +720,17 @@ export function auditJobConfig({ config, arch }: AuditContext): AuditIssue[] {
     'Latent perceptual',
   );
 
+  checkGlobalRange(
+    'train.augmentation_restoration',
+    'train.augmentation_restoration_loss_weight',
+    'aux',
+    asNumber(train?.augmentation_restoration_loss_weight),
+    asNumber(train?.augmentation_restoration_loss_min_t),
+    asNumber(train?.augmentation_restoration_loss_max_t),
+    'Augmentation restoration',
+    datasets.some(dataset => (asNumber((dataset as any).augmentation_restoration_loss_weight) ?? 0) > 0),
+  );
+
   const latentPerceptualRequested =
     (asNumber(train?.latent_perceptual_loss_weight) ?? 0) > 0 ||
     datasets.some(dataset => (asNumber((dataset as any).latent_perceptual_loss_weight) ?? 0) > 0);
@@ -719,6 +757,87 @@ export function auditJobConfig({ config, arch }: AuditContext): AuditIssue[] {
         target: 'aux',
         title: 'Latent perceptual does not support video',
         message: 'Latent perceptual only handles 4D image latents, so it will be skipped for video models.',
+      });
+    }
+  }
+
+  const restorationGlobalWeight = asNumber(train?.augmentation_restoration_loss_weight) ?? 0;
+  const restorationRequested =
+    restorationGlobalWeight > 0 ||
+    datasets.some(dataset => (asNumber((dataset as any).augmentation_restoration_loss_weight) ?? 0) > 0);
+  if (restorationRequested) {
+    const geometricMethods = new Set([
+      'HorizontalFlip',
+      'VerticalFlip',
+      'Rotate',
+      'Affine',
+      'Perspective',
+      'ElasticTransform',
+      'GridDistortion',
+      'OpticalDistortion',
+      'RandomResizedCrop',
+    ]);
+    const datasetsWithAugmentations = datasets.filter(
+      dataset => Array.isArray(dataset.augmentations) && dataset.augmentations.length > 0,
+    );
+    const effectiveRestorationWeight = (dataset: DatasetConfig) => {
+      const weight = asNumber(dataset.augmentation_restoration_loss_weight);
+      return weight === null ? restorationGlobalWeight : weight;
+    };
+    const activeWithAugmentations = datasetsWithAugmentations.filter(
+      dataset => effectiveRestorationWeight(dataset) > 0,
+    );
+
+    if (datasetsWithAugmentations.length === 0) {
+      add({
+        id: 'train.augmentation_restoration.no_augmentations',
+        path: 'train.augmentation_restoration_loss_weight',
+        severity: 'warning',
+        section: 'Auxiliary Losses',
+        target: 'aux',
+        title: 'Augmentation restoration has no augmentations',
+        message:
+          'This loss compares the x0 prediction against the unaugmented image, so it needs at least one dataset with augmentations. Add augmentations or set the weight to 0.',
+      });
+    } else {
+      if (activeWithAugmentations.length === 0) {
+        add({
+          id: 'train.augmentation_restoration.no_active_pair',
+          path: 'train.augmentation_restoration_loss_weight',
+          severity: 'warning',
+          section: 'Auxiliary Losses',
+          target: 'aux',
+          title: 'Augmentation restoration is inactive',
+          message:
+            'No dataset has both a positive augmentation restoration weight and augmentations, so the loss will be skipped.',
+        });
+      }
+      const geometric = activeWithAugmentations.find(dataset =>
+        dataset.augmentations!.some(entry => geometricMethods.has(entry.method)),
+      );
+      if (geometric) {
+        add({
+          id: 'train.augmentation_restoration.geometric',
+          path: 'train.augmentation_restoration_loss_weight',
+          severity: 'warning',
+          section: 'Auxiliary Losses',
+          target: 'aux',
+          title: 'Augmentation restoration is paired with geometric transforms',
+          message:
+            'Geometric transforms move the image, so the clean target no longer lines up with the augmented input. Use photometric, blur, noise, or compression augmentations for this loss.',
+        });
+      }
+    }
+    if ((train as any)?.train_turbo === true) {
+      add({
+        id: 'train.augmentation_restoration.train_turbo',
+        path: 'train.augmentation_restoration_loss_weight',
+        severity: 'warning',
+        section: 'Auxiliary Losses',
+        target: 'aux',
+        title: 'Augmentation restoration may conflict with train_turbo',
+        message:
+          'train_turbo trains on very few timesteps. The restoration term is most useful in the low-noise refinement range, so verify it still helps with turbo training.',
       });
     }
   }

@@ -168,6 +168,9 @@ export interface DatasetConfig {
   latent_perceptual_loss_weight?: number;
   latent_perceptual_loss_min_t?: number;
   latent_perceptual_loss_max_t?: number;
+  augmentation_restoration_loss_weight?: number;
+  augmentation_restoration_loss_min_t?: number;
+  augmentation_restoration_loss_max_t?: number;
   perceptual_restrict_to_body?: boolean;
   loss_split?: 'diffusion_depth' | 'sum' | null;
   control_path_1?: string | null;
@@ -211,6 +214,9 @@ export interface TrainConfig {
   latent_perceptual_loss_weight?: number;
   latent_perceptual_loss_min_t?: number;
   latent_perceptual_loss_max_t?: number;
+  augmentation_restoration_loss_weight?: number;
+  augmentation_restoration_loss_min_t?: number;
+  augmentation_restoration_loss_max_t?: number;
   loss_split?: 'diffusion_depth' | 'sum' | null;
   optimizer: string;
   lr: number;

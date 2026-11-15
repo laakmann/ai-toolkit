@@ -235,6 +235,94 @@ test('num repeats list entries must be positive', () => {
   assert.ok(issues.some(issue => issue.id.includes('num_repeats.invalid') && issue.severity === 'error'));
 });
 
+test('augmentation restoration warns when no dataset has augmentations', () => {
+  const issues = auditJobConfig({
+    config: baseConfig({ train: { augmentation_restoration_loss_weight: 0.2 } }),
+    arch,
+  });
+  assert.ok(issues.some(issue => issue.id === 'train.augmentation_restoration.no_augmentations'));
+});
+
+test('augmentation restoration accepts photometric augmentations', () => {
+  const issues = auditJobConfig({
+    config: baseConfig({
+      train: { augmentation_restoration_loss_weight: 0.2 },
+      dataset: { augmentations: [{ method: 'GaussianBlur', params: { p: 0.3 } }] },
+    }),
+    arch,
+  });
+  assert.ok(!issues.some(issue => issue.id.startsWith('train.augmentation_restoration')));
+});
+
+test('augmentation restoration warns when paired with geometric transforms', () => {
+  const issues = auditJobConfig({
+    config: baseConfig({
+      train: { augmentation_restoration_loss_weight: 0.2 },
+      dataset: { augmentations: [{ method: 'Affine', params: { p: 0.3 } }] },
+    }),
+    arch,
+  });
+  assert.ok(issues.some(issue => issue.id === 'train.augmentation_restoration.geometric'));
+});
+
+test('augmentation restoration warns when no dataset pairs a weight with augmentations', () => {
+  const issues = auditJobConfig({
+    config: baseConfig({
+      train: { augmentation_restoration_loss_weight: 0.2 },
+      dataset: {
+        augmentation_restoration_loss_weight: 0,
+        augmentations: [{ method: 'GaussianBlur', params: { p: 0.3 } }],
+      },
+    }),
+    arch,
+  });
+  assert.ok(issues.some(issue => issue.id === 'train.augmentation_restoration.no_active_pair'));
+});
+
+test('augmentation restoration rejects an inverted global range', () => {
+  const issues = auditJobConfig({
+    config: baseConfig({
+      train: {
+        augmentation_restoration_loss_weight: 0.2,
+        augmentation_restoration_loss_min_t: 0.8,
+        augmentation_restoration_loss_max_t: 0.2,
+      },
+      dataset: { augmentations: [{ method: 'GaussianBlur', params: { p: 0.3 } }] },
+    }),
+    arch,
+  });
+  assert.ok(
+    issues.some(
+      issue => issue.id === 'global.train.augmentation_restoration.range_inverted' && issue.severity === 'error',
+    ),
+  );
+});
+
+test('augmentation restoration warns about train_turbo', () => {
+  const issues = auditJobConfig({
+    config: baseConfig({
+      train: { augmentation_restoration_loss_weight: 0.2, train_turbo: true },
+      dataset: { augmentations: [{ method: 'GaussianBlur', params: { p: 0.3 } }] },
+    }),
+    arch,
+  });
+  assert.ok(issues.some(issue => issue.id === 'train.augmentation_restoration.train_turbo'));
+});
+
+test('augmentation restoration allows a per-dataset override without a global weight', () => {
+  const issues = auditJobConfig({
+    config: baseConfig({
+      train: { augmentation_restoration_loss_weight: 0 },
+      dataset: {
+        augmentation_restoration_loss_weight: 0.2,
+        augmentations: [{ method: 'GaussianBlur', params: { p: 0.3 } }],
+      },
+    }),
+    arch,
+  });
+  assert.ok(!issues.some(issue => issue.id === 'dataset.0.augmentation_restoration.global_gate'));
+});
+
 test('countIssues groups by severity', () => {
   const counts = countIssues([
     { id: 'a', path: '', severity: 'error', section: '', target: '', title: '', message: '' },

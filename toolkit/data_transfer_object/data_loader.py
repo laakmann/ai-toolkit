@@ -221,6 +221,15 @@ class FileItemDTO(
         self.latent_perceptual_loss_weight = getattr(self.dataset_config, 'latent_perceptual_loss_weight', None)
         self.latent_perceptual_loss_min_t = getattr(self.dataset_config, 'latent_perceptual_loss_min_t', None)
         self.latent_perceptual_loss_max_t = getattr(self.dataset_config, 'latent_perceptual_loss_max_t', None)
+        self.augmentation_restoration_loss_weight = getattr(
+            self.dataset_config, 'augmentation_restoration_loss_weight', None
+        )
+        self.augmentation_restoration_loss_min_t = getattr(
+            self.dataset_config, 'augmentation_restoration_loss_min_t', None
+        )
+        self.augmentation_restoration_loss_max_t = getattr(
+            self.dataset_config, 'augmentation_restoration_loss_max_t', None
+        )
         self.perceptual_restrict_to_body = getattr(self.dataset_config, 'perceptual_restrict_to_body', None)
         self.loss_split = getattr(self.dataset_config, 'loss_split', None)
 
@@ -284,6 +293,7 @@ class DataLoaderBatchDTO:
             self.clip_image_tensor: Union[torch.Tensor, None] = None
             self.mask_tensor: Union[torch.Tensor, None] = None
             self.unaugmented_tensor: Union[torch.Tensor, None] = None
+            self.unaugmented_mask: Union[torch.Tensor, None] = None
             self.unconditional_tensor: Union[torch.Tensor, None] = None
             self.unconditional_latents: Union[torch.Tensor, None] = None
             self.clip_image_embeds: Union[List[dict], None] = None
@@ -434,6 +444,15 @@ class DataLoaderBatchDTO:
             self.latent_perceptual_loss_weight_list = [x.latent_perceptual_loss_weight for x in self.file_items]
             self.latent_perceptual_loss_min_t_list = [x.latent_perceptual_loss_min_t for x in self.file_items]
             self.latent_perceptual_loss_max_t_list = [x.latent_perceptual_loss_max_t for x in self.file_items]
+            self.augmentation_restoration_loss_weight_list = [
+                x.augmentation_restoration_loss_weight for x in self.file_items
+            ]
+            self.augmentation_restoration_loss_min_t_list = [
+                x.augmentation_restoration_loss_min_t for x in self.file_items
+            ]
+            self.augmentation_restoration_loss_max_t_list = [
+                x.augmentation_restoration_loss_max_t for x in self.file_items
+            ]
             self.perceptual_restrict_to_body_list = [x.perceptual_restrict_to_body for x in self.file_items]
             self.loss_split_list = [x.loss_split for x in self.file_items]
 
@@ -572,6 +591,12 @@ class DataLoaderBatchDTO:
                         unaugmented_tensor.append(x.unaugmented_tensor)
                 self.unaugmented_tensor = torch.cat(
                     [x.unsqueeze(0) for x in unaugmented_tensor]
+                )
+                # Zero-padded entries carry no clean target, so a loss that
+                # compares against them must skip those samples.
+                self.unaugmented_mask = torch.tensor(
+                    [1.0 if x.unaugmented_tensor is not None else 0.0 for x in self.file_items],
+                    dtype=torch.float32,
                 )
 
             # add unconditional tensors

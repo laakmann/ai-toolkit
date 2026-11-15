@@ -282,6 +282,56 @@ export default function AuxiliaryLossSettings({
         </p>
       </FormGroup>
 
+      <FormGroup label="Augmentation Restoration" docKey="train.augmentation_restoration_loss_weight">
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
+          <NumberInput
+            label="Weight"
+            value={toNumber(train.augmentation_restoration_loss_weight)}
+            allowEmpty
+            disabled={disabled}
+            placeholder="0.0 (off)"
+            onChange={value => setTrain('augmentation_restoration_loss_weight', value === null ? undefined : value)}
+          />
+          <NumberInput
+            label="Min t"
+            value={toNumber(train.augmentation_restoration_loss_min_t)}
+            allowEmpty
+            disabled={disabled}
+            placeholder="0.0"
+            onChange={value => setTrain('augmentation_restoration_loss_min_t', value === null ? undefined : value)}
+          />
+          <NumberInput
+            label="Max t"
+            value={toNumber(train.augmentation_restoration_loss_max_t)}
+            allowEmpty
+            disabled={disabled}
+            placeholder="0.5"
+            onChange={value => setTrain('augmentation_restoration_loss_max_t', value === null ? undefined : value)}
+          />
+        </div>
+        <div className="mt-2 flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={() => {
+              setTrain('augmentation_restoration_loss_weight', 0.2);
+              setTrain('augmentation_restoration_loss_min_t', 0.0);
+              setTrain('augmentation_restoration_loss_max_t', 0.5);
+            }}
+            className="rounded border border-gray-700 px-2 py-1 text-[11px] text-gray-300 hover:bg-gray-800 disabled:opacity-40"
+          >
+            Use recommended (0.2 / 0.0 / 0.5)
+          </button>
+        </div>
+        <p className="mt-1 text-[11px] text-gray-500">
+          Adds a bounded MSE between the x0 prediction and the unaugmented image. The main loss still targets the
+          augmented image, so this term teaches the model to see through noise, blur, and compression instead of
+          reproducing it. Requires dataset augmentations and only runs for flow-matching / x0 models. A per-dataset
+          weight overrides the global value; zero disables it. Start at 0.1–0.5 and leave geometric transforms out so
+          the clean target stays aligned.
+        </p>
+      </FormGroup>
+
       <FormGroup label="Subject Masks">
         <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
           <Checkbox
