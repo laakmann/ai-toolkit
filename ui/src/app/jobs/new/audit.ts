@@ -755,19 +755,39 @@ export function auditJobConfig({ config, arch }: AuditContext): AuditIssue[] {
     const label = datasetLabel(dataset, index);
     if (hasValue(dataset, 'num_repeats')) {
       const rawRepeats = (dataset as any).num_repeats;
-      const repeats = typeof rawRepeats === 'number' && Number.isFinite(rawRepeats) ? rawRepeats : null;
-      if (repeats === null) {
-        add({
-          id: `dataset.${index}.num_repeats.invalid`,
-          path: `datasets[${index}].num_repeats`,
-          severity: 'error',
-          section: label,
-          target: `dataset-${index}`,
-          title: 'Num repeats must be a single number',
-          message:
-            'Use a positive number. A list is only valid in a YAML config when paired one-to-one with a resolution list.',
-        });
-      } else if (!(repeats > 0)) {
+      const rawResolution = (dataset as any).resolution;
+      const resolutions = Array.isArray(rawResolution)
+        ? rawResolution.filter((value): value is number => typeof value === 'number' && Number.isFinite(value))
+        : typeof rawResolution === 'number' && Number.isFinite(rawResolution)
+          ? [rawResolution]
+          : [512];
+      const invalidEntry = (value: unknown) =>
+        typeof value !== 'number' || !Number.isFinite(value) || value <= 0;
+
+      if (Array.isArray(rawRepeats)) {
+        if (rawRepeats.length !== resolutions.length) {
+          add({
+            id: `dataset.${index}.num_repeats.mismatch`,
+            path: `datasets[${index}].num_repeats`,
+            severity: 'error',
+            section: label,
+            target: `dataset-${index}`,
+            title: 'Num repeats list must match resolutions',
+            message: `num_repeats has ${rawRepeats.length} value${rawRepeats.length === 1 ? '' : 's'} but resolution has ${resolutions.length}. Use one num_repeats value per resolution, in the same order.`,
+          });
+        } else if (rawRepeats.some(invalidEntry)) {
+          add({
+            id: `dataset.${index}.num_repeats.invalid`,
+            path: `datasets[${index}].num_repeats`,
+            severity: 'error',
+            section: label,
+            target: `dataset-${index}`,
+            title: 'Num repeats must be greater than zero',
+            message:
+              'Every value in the num_repeats list must be a positive number. Fractional values such as 0.5 are allowed.',
+          });
+        }
+      } else if (invalidEntry(rawRepeats)) {
         add({
           id: `dataset.${index}.num_repeats.invalid`,
           path: `datasets[${index}].num_repeats`,

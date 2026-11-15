@@ -37,6 +37,7 @@ import { handleModelArchChange } from './utils';
 import { IoFlaskSharp } from 'react-icons/io5';
 import { isMac } from '@/helpers/basic';
 import type { DatasetStats } from '@/hooks/useDatasetStats';
+import { effectiveSampleCount, formatRepeats, repeatValues, resolutionList } from '@/utils/datasetRepeats';
 
 type Props = {
   jobConfig: JobConfig;
@@ -95,11 +96,6 @@ export default function SimpleJob({
   const isLlmModel = !!(modelArch?.group === 'llm');
 
   const formatInt = (value: number) => value.toLocaleString();
-
-  const getRepeatFactor = (value: unknown) => {
-    if (typeof value === 'number' && Number.isFinite(value) && value > 0) return value;
-    return null;
-  };
 
   const taggedSampleArr: Record<string, any>[] | null = useMemo(() => {
     if (!modelArch) return null;
@@ -1253,9 +1249,12 @@ export default function SimpleJob({
                           stats.caption_counts[captionExt as keyof DatasetStats['caption_counts']] ?? 0;
                         const coverage =
                           stats.image_count > 0 ? `${((captionCount / stats.image_count) * 100).toFixed(1)}%` : '0.0%';
-                        const repeatFactor = getRepeatFactor(dataset.num_repeats);
-                        const effectiveImageCount =
-                          repeatFactor !== null ? Math.round(stats.image_count * repeatFactor) : null;
+                        const effectiveCount = effectiveSampleCount(
+                          stats.image_count,
+                          dataset.resolution,
+                          dataset.num_repeats,
+                        );
+                        const repeatsLabel = formatRepeats(dataset.resolution, dataset.num_repeats);
                         return (
                           <div className="mt-2 text-xs text-gray-400 leading-relaxed">
                             <div>
@@ -1277,9 +1276,10 @@ export default function SimpleJob({
                               Caption ext {dataset.caption_ext || 'txt'}: <span className="text-gray-200">{formatInt(captionCount)}</span>{' '}
                               ({coverage} coverage)
                             </div>
-                            {effectiveImageCount !== null && (
+                            {effectiveCount !== null && (
                               <div>
-                                Effective images at repeats x{repeatFactor}: <span className="text-gray-200">{formatInt(effectiveImageCount)}</span>
+                                Effective samples per epoch{repeatsLabel ? ` at ${repeatsLabel}` : ''}:{' '}
+                                <span className="text-gray-200">{formatInt(effectiveCount)}</span>
                               </div>
                             )}
                           </div>
@@ -1347,15 +1347,17 @@ export default function SimpleJob({
                         onChange={value => setJobConfig(value, `config.process[0].datasets[${i}].network_weight`)}
                         placeholder="eg. 1.0"
                       />
-                      <NumberInput
-                        label="Num Repeats"
-                        value={dataset.num_repeats ?? 1}
-                        className="pt-2"
-                        min={0.01}
-                        onChange={value => setJobConfig(value, `config.process[0].datasets[${i}].num_repeats`)}
-                        placeholder="eg. 1 or 0.5"
-                        docKey={'dataset.num_repeats'}
-                      />
+                      {(!isAudioModel && resolutionList(dataset.resolution).length > 1) ? null : (
+                        <NumberInput
+                          label="Num Repeats"
+                          value={repeatValues(dataset.num_repeats, 1)[0] ?? 1}
+                          className="pt-2"
+                          min={0.01}
+                          onChange={value => setJobConfig(value, `config.process[0].datasets[${i}].num_repeats`)}
+                          placeholder="eg. 1 or 0.5"
+                          docKey={'dataset.num_repeats'}
+                        />
+                      )}
                       <NumberInput
                         label="Batch Size"
                         value={dataset.batch_size ?? null}
@@ -1515,23 +1517,67 @@ export default function SimpleJob({
                               [1280, 1328, 1536, 2048],
                             ].map(resGroup => (
                               <div key={resGroup[0]} className="space-y-2">
-                                {resGroup.map(res => (
-                                  <Checkbox
-                                    key={res}
-                                    label={res.toString()}
-                                    checked={dataset.resolution.includes(res)}
-                                    onChange={value => {
-                                      const resolutions = dataset.resolution.includes(res)
-                                        ? dataset.resolution.filter(r => r !== res)
-                                        : [...dataset.resolution, res];
-                                      setJobConfig(resolutions, `config.process[0].datasets[${i}].resolution`);
-                                    }}
-                                  />
-                                ))}
+                                {resGroup.map(res => {
+                                  const current = resolutionList(dataset.resolution);
+                                  return (
+                                    <Checkbox
+                                      key={res}
+                                      label={res.toString()}
+                                      checked={current.includes(res)}
+                                      onChange={() => {
+                                        const index = current.indexOf(res);
+                                        const nextResolutions =
+                                          index >= 0
+                                            ? [...current.slice(0, index), ...current.slice(index + 1)]
+                                            : [...current, res];
+                                        setJobConfig(nextResolutions, `config.process[0].datasets[${i}].resolution`);
+                                        // Keep a per-resolution repeat list aligned. A scalar
+                                        // repeat value applies to every resolution, so it is
+                                        // left untouched.
+                                        if (Array.isArray(dataset.num_repeats)) {
+                                          const values = repeatValues(dataset.num_repeats, current.length);
+                                          const nextValues =
+                                            index >= 0
+                                              ? [...values.slice(0, index), ...values.slice(index + 1)]
+                                              : [...values, values[values.length - 1] ?? 1];
+                                          setJobConfig(nextValues, `config.process[0].datasets[${i}].num_repeats`);
+                                        }
+                                      }}
+                                    />
+                                  );
+                                })}
                               </div>
                             ))}
                           </div>
                         </FormGroup>
+                        {resolutionList(dataset.resolution).length > 1 && (
+                          <FormGroup label="Repeats per resolution" className="pt-3" docKey="dataset.num_repeats">
+                            <div className="grid grid-cols-2 gap-2">
+                              {resolutionList(dataset.resolution).map((res, resIndex) => (
+                                <NumberInput
+                                  key={`${res}-${resIndex}`}
+                                  label={res.toString()}
+                                  value={
+                                    repeatValues(
+                                      dataset.num_repeats,
+                                      resolutionList(dataset.resolution).length,
+                                    )[resIndex] ?? 1
+                                  }
+                                  min={0.01}
+                                  onChange={value => {
+                                    if (value == null || !Number.isFinite(value) || value <= 0) return;
+                                    const values = repeatValues(
+                                      dataset.num_repeats,
+                                      resolutionList(dataset.resolution).length,
+                                    );
+                                    values[resIndex] = value;
+                                    setJobConfig(values, `config.process[0].datasets[${i}].num_repeats`);
+                                  }}
+                                />
+                              ))}
+                            </div>
+                          </FormGroup>
+                        )}
                       </div>
                     )}
                   </div>

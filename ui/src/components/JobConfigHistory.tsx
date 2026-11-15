@@ -7,6 +7,7 @@ import { AlertCircle, FileCode2, History, Loader2, RefreshCw } from 'lucide-reac
 
 import { apiClient } from '@/utils/api';
 import { toYaml } from '@/utils/configYaml';
+import { formatRepeats } from '@/utils/datasetRepeats';
 import {
   diffConfigs,
   formatConfigPath,
@@ -110,9 +111,15 @@ function datasetDetail(dataset: Record<string, any> | null): string {
   if (!dataset) return '';
   const parts: string[] = [];
   if (typeof dataset.folder_path === 'string' && dataset.folder_path) parts.push(dataset.folder_path);
-  if (typeof dataset.num_repeats === 'number') parts.push(`${dataset.num_repeats} reps`);
-  const resolution = resolutionLabel(dataset.resolution);
-  if (resolution) parts.push(resolution);
+  const repeats = formatRepeats(dataset.resolution, dataset.num_repeats);
+  if (Array.isArray(dataset.num_repeats)) {
+    // The paired label already contains the resolutions, e.g. 512×4 / 768×2.
+    if (repeats) parts.push(repeats);
+  } else {
+    if (repeats) parts.push(repeats);
+    const resolution = resolutionLabel(dataset.resolution);
+    if (resolution) parts.push(resolution);
+  }
   if (typeof dataset.caption_ext === 'string' && dataset.caption_ext) {
     parts.push(`.${dataset.caption_ext}`);
   }

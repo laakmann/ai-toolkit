@@ -132,7 +132,7 @@ export interface DatasetConfig {
   fps?: number;
   flip_x: boolean;
   flip_y: boolean;
-  num_repeats?: number;
+  num_repeats?: number | number[];
   buckets?: boolean;
   cache_latents?: boolean;
   augmentations?: { method: string; params?: Record<string, unknown> }[] | null;

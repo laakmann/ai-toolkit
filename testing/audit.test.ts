@@ -203,8 +203,35 @@ test('zero num repeats is an error', () => {
   assert.ok(issues.some(issue => issue.id.includes('num_repeats.invalid') && issue.severity === 'error'));
 });
 
-test('list num repeats is an error', () => {
-  const issues = auditJobConfig({ config: baseConfig({ dataset: { num_repeats: [1, 2] } }), arch });
+test('per-resolution num repeats list is accepted', () => {
+  const issues = auditJobConfig({
+    config: baseConfig({ dataset: { resolution: [512, 768], num_repeats: [4, 2] } }),
+    arch,
+  });
+  assert.ok(!issues.some(issue => issue.id.includes('num_repeats')));
+});
+
+test('single-entry num repeats list is accepted', () => {
+  const issues = auditJobConfig({
+    config: baseConfig({ dataset: { resolution: [512], num_repeats: [2] } }),
+    arch,
+  });
+  assert.ok(!issues.some(issue => issue.id.includes('num_repeats')));
+});
+
+test('num repeats list length must match resolutions', () => {
+  const issues = auditJobConfig({
+    config: baseConfig({ dataset: { resolution: [512, 768], num_repeats: [1, 2, 3] } }),
+    arch,
+  });
+  assert.ok(issues.some(issue => issue.id.includes('num_repeats.mismatch') && issue.severity === 'error'));
+});
+
+test('num repeats list entries must be positive', () => {
+  const issues = auditJobConfig({
+    config: baseConfig({ dataset: { resolution: [512, 768], num_repeats: [1, 0] } }),
+    arch,
+  });
   assert.ok(issues.some(issue => issue.id.includes('num_repeats.invalid') && issue.severity === 'error'));
 });
 

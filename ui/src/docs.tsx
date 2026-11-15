@@ -383,6 +383,14 @@ const docs: { [key: string]: ConfigDoc } = {
         as a 100 image dataset with 1 repeat. Fractional values are also supported: 0.5 samples every image half as
         often, and 1.5 samples every image 50% more often. Fractional weights use a weighted sampler, so all images
         remain eligible and none are dropped. The value must be greater than zero.
+        <br />
+        <br />
+        In a YAML config you can also pass a list to give each resolution its own repeat count. The list is paired
+        one-to-one with the resolution list, in the same order. For example, resolution{' '}
+        <code>{'[512, 768, 1024]'}</code> with num_repeats <code>{'[4, 2, 1]'}</code> samples 512 four times, 768
+        twice, and 1024 once. The list length must equal the number of resolutions, and every entry must be greater
+        than zero. Each resolution becomes its own dataset, so per-resolution repeats multiply the total samples per
+        epoch; adjust <code>train.steps</code> accordingly.
       </>
     ),
   },
