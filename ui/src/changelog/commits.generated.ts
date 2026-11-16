@@ -5,12 +5,14 @@ import type { ChangelogCommit, ChangelogRange } from './types';
 export const CHANGELOG_BASE: ChangelogRange = {
   baseCommit: "4a7f28532ed6fe81d9f8c00718878bb3b8739015",
   baseVersion: "0.13.42",
-  headCommit: "dcc68bff5db0b7f3a0cf9b9e198a0258b6fc3bec",
+  headCommit: "96f11274cdd31110189f56f72492f91867826c34",
   branch: "test",
   generatedAt: "2026-11-16",
 };
 
 export const CHANGELOG_COMMITS: ChangelogCommit[] = [
+  { hash: "96f11274cdd31110189f56f72492f91867826c34", shortHash: "96f11274", date: "2026-11-16", type: "feat", scope: "training", subject: "report dataset sampling and add seed-dataset controls" },
+  { hash: "02c17ed9d909fe64f6d8abb8019d29cc0f27806d", shortHash: "02c17ed9", date: "2026-11-16", type: "chore", scope: "changelog", subject: "note Save/Sample Next Step feedback" },
   { hash: "dcc68bff5db0b7f3a0cf9b9e198a0258b6fc3bec", shortHash: "dcc68bff", date: "2026-11-16", type: "fix", scope: "training", subject: "make Save/Sample Next Step visible and reliable" },
   { hash: "f7a061b9796b95b319a1d0a151dea25160b50b12", shortHash: "f7a061b9", date: "2026-11-15", type: "chore", scope: "changelog", subject: "note global timestep type options" },
   { hash: "3d85aa62abff353d649e1ab51e728f27b4981226", shortHash: "3d85aa62", date: "2026-11-15", type: "feat", scope: "ui", subject: "offer the full timestep schedule list globally" },

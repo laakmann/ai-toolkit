@@ -4,6 +4,34 @@ export const CHANGELOG_REPO_URL = 'https://github.com/laakmann/ai-toolkit';
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    id: 'seed-dataset-controls',
+    title: 'Seed datasets: sampling report, per-dataset timestep bias, and a texture-only loss',
+    summary:
+      'Three tools for using a large, captionless image set as a texture/seed dataset. The trainer now prints the expected sampling mix at startup, the Timestep Bias can be set per dataset so low-noise sampling only applies to the seed set, and an optional high-pass loss trains fine detail without teaching layout or identity.',
+    bullets: [
+      'Startup now logs each dataset\'s share of draws, expected visits per image, and the chance an image is never drawn. Fractional repeats and seed-dataset ratios can be checked from the log instead of by hand.',
+      'Timestep Overrides gained a Timestep Bias select. A seed dataset can use Low Noise while the character dataset stays Balanced, and the audit flags values that the chosen timestep type ignores.',
+      'High-Pass Bands replaces the diffusion loss with MSE on only the finest frequency bands of the error, so coarse structure carries no gradient. 0 keeps the normal loss; it requires Mean Squared Error. Use the per-dataset form so only the seed set is affected.',
+      'Fixed a typo that made content_or_style_reg read content_or_style. Reg datasets still inherit the global bias by default, but can now be set independently.',
+    ],
+    date: '2026-11-16',
+    kind: 'feature',
+    area: 'datasets',
+    commits: ['96f11274'],
+    where: [
+      { label: 'New Job → Training → Timestep Bias / High-Pass Bands', href: '/jobs/new' },
+      { label: 'New Job → Dataset → Timestep Overrides', href: '/jobs/new' },
+      { label: 'Job → log (sampling lines at startup)', href: '/jobs' },
+    ],
+    configKeys: [
+      'train.content_or_style',
+      'train.content_or_style_reg',
+      'train.loss_highpass_bands',
+      'datasets[].content_or_style',
+      'datasets[].loss_highpass_bands',
+    ],
+  },
+  {
     id: 'save-sample-next-step-visible',
     title: 'Save/Sample Next Step now reports when it is waiting',
     summary:
