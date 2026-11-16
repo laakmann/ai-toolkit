@@ -1,4 +1,4 @@
-import type { DatasetConfig, JobConfig, TrainConfig } from '@/types';
+import type { DatasetConfig, JobConfig, SelectOption, TrainConfig } from '@/types';
 
 export type AuditSeverity = 'error' | 'warning' | 'info';
 
@@ -29,25 +29,35 @@ export interface AuditContext {
   arch?: AuditArch | null;
 }
 
-const TIMESTEP_TYPES = [
-  'linear',
-  'sigmoid',
-  'shift',
-  'flux_shift',
-  'lumina2_shift',
-  'lognorm_blend',
-  'next_sample',
-  'weighted',
-  'one_step',
-  'two_step',
-  'four_step',
-  'eight_step',
-] as const;
+// Timestep schedules the trainer accepts. This lives here, next to the rules
+// that validate it, so the global Training select, the per-dataset override,
+// and the audit all read the same list. (A separate options module would make
+// the audit unimportable by the plain `node --test` harness, which cannot
+// resolve extensionless specifiers.)
+export const TIMESTEP_TYPE_OPTIONS: SelectOption[] = [
+  { value: 'linear', label: 'Linear' },
+  { value: 'sigmoid', label: 'Sigmoid' },
+  { value: 'shift', label: 'Shift' },
+  // flux_shift / lumina2_shift are the arch-named aliases of shift used by the
+  // example configs. Listed so an imported job still shows its real value
+  // instead of an empty select.
+  { value: 'flux_shift', label: 'Flux shift' },
+  { value: 'lumina2_shift', label: 'Lumina2 shift' },
+  { value: 'lognorm_blend', label: 'Lognorm blend' },
+  { value: 'weighted', label: 'Weighted' },
+  { value: 'one_step', label: 'One step' },
+  { value: 'two_step', label: 'Two step' },
+  { value: 'four_step', label: 'Four step' },
+  { value: 'eight_step', label: 'Eight step' },
+  { value: 'next_sample', label: 'Next sample' },
+];
 
-const FIXED_STEP_TYPES = new Set(['one_step', 'two_step', 'four_step', 'eight_step']);
+export const TIMESTEP_TYPES: string[] = TIMESTEP_TYPE_OPTIONS.map(option => option.value);
+
+export const FIXED_STEP_TIMESTEP_TYPES = new Set(['one_step', 'two_step', 'four_step', 'eight_step']);
 
 /** Types that do not use the normal [min, max] timestep window. */
-const RANGE_IGNORING_TYPES = new Set(['one_step', 'two_step', 'four_step', 'eight_step', 'next_sample']);
+export const RANGE_IGNORING_TIMESTEP_TYPES = new Set([...FIXED_STEP_TIMESTEP_TYPES, 'next_sample']);
 
 /**
  * Archs whose latent layout the E-LatentLPIPS-based loss cannot interpret.
@@ -211,7 +221,7 @@ export function auditJobConfig({ config, arch }: AuditContext): AuditIssue[] {
   // ---------------------------------------------------------
   // Global timestep rules
   // ---------------------------------------------------------
-  if (globalType && !TIMESTEP_TYPES.includes(globalType as any)) {
+  if (globalType && !TIMESTEP_TYPES.includes(globalType)) {
     add({
       id: 'train.timestep_type.invalid',
       path: 'train.timestep_type',
@@ -261,7 +271,11 @@ export function auditJobConfig({ config, arch }: AuditContext): AuditIssue[] {
     });
   }
 
-  if (train?.content_or_style && train.content_or_style !== 'balanced' && RANGE_IGNORING_TYPES.has(globalType)) {
+  if (
+    train?.content_or_style &&
+    train.content_or_style !== 'balanced' &&
+    RANGE_IGNORING_TIMESTEP_TYPES.has(globalType)
+  ) {
     add({
       id: 'train.content_or_style.ignored',
       path: 'train.content_or_style',
@@ -285,7 +299,7 @@ export function auditJobConfig({ config, arch }: AuditContext): AuditIssue[] {
       hasValue(dataset, 'min_denoising_steps') ||
       hasValue(dataset, 'max_denoising_steps');
 
-    if (hasValue(dataset, 'timestep_type') && !TIMESTEP_TYPES.includes(String(dataset.timestep_type) as any)) {
+    if (hasValue(dataset, 'timestep_type') && !TIMESTEP_TYPES.includes(String(dataset.timestep_type))) {
       add({
         id: `dataset.${index}.timestep_type.invalid`,
         path: `datasets[${index}].timestep_type`,
@@ -322,7 +336,7 @@ export function auditJobConfig({ config, arch }: AuditContext): AuditIssue[] {
       });
     }
 
-    if (rangeOverride && FIXED_STEP_TYPES.has(type)) {
+    if (rangeOverride && FIXED_STEP_TIMESTEP_TYPES.has(type)) {
       add({
         id: `dataset.${index}.timestep_range.ignored`,
         path: `datasets[${index}].min_denoising_steps`,
@@ -396,7 +410,7 @@ export function auditJobConfig({ config, arch }: AuditContext): AuditIssue[] {
             });
           }
 
-          if (FIXED_STEP_TYPES.has(type)) {
+          if (FIXED_STEP_TIMESTEP_TYPES.has(type)) {
             add({
               id: `dataset.${index}.timestep_weights.fixed_steps`,
               path: `datasets[${index}].timestep_weights`,

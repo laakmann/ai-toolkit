@@ -31,7 +31,7 @@ import SampleControlImage from '@/components/SampleControlImage';
 import DatasetTrainingSection from '@/components/DatasetTrainingSection';
 import PretrainedLoraInput from '@/components/PretrainedLoraInput';
 import AuxiliaryLossSettings from '@/components/AuxiliaryLossSettings';
-import type { AuditIssue } from './audit';
+import { TIMESTEP_TYPE_OPTIONS, type AuditIssue } from './audit';
 import { FlipHorizontal2, FlipVertical2 } from 'lucide-react';
 import { handleModelArchChange } from './utils';
 import { IoFlaskSharp } from 'react-icons/io5';
@@ -840,15 +840,11 @@ export default function SimpleJob({
                   {disableSections.includes('train.timestep_type') ? null : (
                     <SelectInput
                       label="Timestep Type"
+                      docKey="train.timestep_type"
                       value={jobConfig.config.process[0].train.timestep_type}
                       disabled={disableSections.includes('train.timestep_type') || false}
                       onChange={value => setJobConfig(value, 'config.process[0].train.timestep_type')}
-                      options={[
-                        { value: 'sigmoid', label: 'Sigmoid' },
-                        { value: 'linear', label: 'Linear' },
-                        { value: 'shift', label: 'Shift' },
-                        { value: 'weighted', label: 'Weighted' },
-                      ]}
+                      options={TIMESTEP_TYPE_OPTIONS}
                     />
                   )}
                   <SelectInput

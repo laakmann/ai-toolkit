@@ -6,26 +6,14 @@ import classNames from 'classnames';
 import { Checkbox, FormGroup, NumberInput, SelectInput } from '@/components/formInputs';
 import TimestepWeightsInput from '@/components/TimestepWeightsInput';
 import DatasetAugmentationsSection from '@/components/DatasetAugmentationsSection';
+import {
+  FIXED_STEP_TIMESTEP_TYPES,
+  RANGE_IGNORING_TIMESTEP_TYPES,
+  TIMESTEP_TYPE_OPTIONS,
+  type AuditIssue,
+} from '@/app/jobs/new/audit';
 import { InlineIssues } from '@/components/ConfigAuditPanel';
-import type { AuditIssue } from '@/app/jobs/new/audit';
 import type { DatasetConfig, ProcessConfig, TrainConfig } from '@/types';
-
-const TIMESTEP_OPTIONS = [
-  { value: '', label: 'Inherit global' },
-  { value: 'linear', label: 'Linear' },
-  { value: 'sigmoid', label: 'Sigmoid' },
-  { value: 'shift', label: 'Shift' },
-  { value: 'lognorm_blend', label: 'Lognorm blend' },
-  { value: 'weighted', label: 'Weighted' },
-  { value: 'one_step', label: 'One step' },
-  { value: 'two_step', label: 'Two step' },
-  { value: 'four_step', label: 'Four step' },
-  { value: 'eight_step', label: 'Eight step' },
-  { value: 'next_sample', label: 'Next sample' },
-];
-
-const FIXED_STEP_TYPES = new Set(['one_step', 'two_step', 'four_step', 'eight_step']);
-const RANGE_IGNORING_TYPES = new Set([...FIXED_STEP_TYPES, 'next_sample']);
 
 interface AuxLossRule {
   key: string;
@@ -274,8 +262,8 @@ export default function DatasetTrainingSection({
 
   const globalType = train.timestep_type || 'linear';
   const effectiveType = String(dataset.timestep_type || globalType);
-  const fixedStep = FIXED_STEP_TYPES.has(effectiveType);
-  const ignoresRange = RANGE_IGNORING_TYPES.has(effectiveType);
+  const fixedStep = FIXED_STEP_TIMESTEP_TYPES.has(effectiveType);
+  const ignoresRange = RANGE_IGNORING_TIMESTEP_TYPES.has(effectiveType);
 
   const globalDepth = processConfig.depth_consistency as any;
   const globalFace = processConfig.face_id as any;
@@ -328,6 +316,7 @@ export default function DatasetTrainingSection({
       <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
         <SelectInput
           label="Timestep Type"
+          docKey="train.timestep_type"
           value={String(dataset.timestep_type || '')}
           disabled={disabled || !overridesActive}
           options={[
@@ -335,7 +324,7 @@ export default function DatasetTrainingSection({
               value: '',
               label: `Inherit global (${globalType})`,
             },
-            ...TIMESTEP_OPTIONS.filter(option => option.value !== ''),
+            ...TIMESTEP_TYPE_OPTIONS,
           ]}
           onChange={value => setDataset('timestep_type', value === '' ? undefined : value)}
         />

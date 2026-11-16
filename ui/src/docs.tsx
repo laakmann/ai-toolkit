@@ -462,6 +462,30 @@ const docs: { [key: string]: ConfigDoc } = {
     title: 'Guidance Loss Target',
     description: <>For contrastive guidance loss, this is the target CGF to amplify predictions to.</>,
   },
+  'train.timestep_type': {
+    title: 'Timestep Type',
+    description: (
+      <>
+        Which noise levels the trainer samples during training.
+        <br />
+        <br />
+        <strong>Linear</strong> spreads timesteps evenly. <strong>Sigmoid</strong> biases them toward the middle of the
+        schedule. <strong>Shift</strong> matches the shifted schedules used at inference; <strong>Flux shift</strong>{' '}
+        and <strong>Lumina2 shift</strong> are arch-named aliases of it. <strong>Lognorm blend</strong> mixes a
+        log-normal and a linear distribution. <strong>Weighted</strong> keeps linear timesteps but reweights the loss
+        curve.
+        <br />
+        <br />
+        <strong>One step</strong>, <strong>Two step</strong>, <strong>Four step</strong>, and{' '}
+        <strong>Eight step</strong> train only on a fixed set of synthetic timesteps, and <strong>Next sample</strong>{' '}
+        trains from the tail of the schedule. These fixed modes ignore the min/max denoising range and timestep
+        weights. Lognorm blend and weighted need flow matching; other schedules fall back to linear.
+        <br />
+        <br />
+        A dataset can override this in its Timestep Overrides section; by default it inherits this value.
+      </>
+    ),
+  },
   'train.loss_type': {
     title: 'Loss Type',
     description: (
