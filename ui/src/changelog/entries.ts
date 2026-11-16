@@ -4,6 +4,34 @@ export const CHANGELOG_REPO_URL = 'https://github.com/laakmann/ai-toolkit';
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    id: 'missing-run-controls',
+    title: 'Form controls for previously YAML-only settings',
+    summary:
+      'Bad state guard, regularization consistency, LoRA weight noise, the LR scheduler, accumulation steps, and gradient clipping can now be configured from the New Job form instead of only the YAML editor.',
+    bullets: [
+      'Bad state guard exposes the image folder plus the adaptive-repel trigger, margin, scale, boost, and warmup knobs.',
+      'Reg consistency only shows the fields its chosen criterion uses.',
+      'Audit now catches a guard with no folder, a guard that never fires, a reg loss with no reg dataset, and a zero weight-noise sigma.',
+    ],
+    date: '2026-11-15',
+    kind: 'feature',
+    area: 'ui',
+    commits: ['bf75fc48'],
+    where: [
+      { label: 'New Job → Training → LR Scheduler / Accumulation Steps / Max Grad Norm', href: '/jobs/new' },
+      { label: 'New Job → Auxiliary Losses', href: '/jobs/new' },
+    ],
+    configKeys: [
+      'train.bad_state_guard',
+      'train.reg_consistency_loss',
+      'train.weight_noise',
+      'train.lr_scheduler',
+      'train.lr_scheduler_params',
+      'train.gradient_accumulation_steps',
+      'train.max_grad_norm',
+    ],
+  },
+  {
     id: 'loss-type-options',
     title: 'Pseudo-Huber and band-weighted loss types',
     summary:
@@ -185,8 +213,8 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
     area: 'training',
     commits: ['2317bde7', '4c98ccf5', '6ef37ad8', '7e180dc9', 'cae1c2e9'],
     where: [
+      { label: 'New Job → Auxiliary Losses → Bad State Guard', href: '/jobs/new' },
       { label: 'README → Bad State Guard Preset (Ideogram 4)' },
-      { label: 'Job config YAML → train.bad_state_guard (no form controls yet)' },
     ],
     configKeys: [
       'train.bad_state_guard.mode',
@@ -210,7 +238,7 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
     kind: 'feature',
     area: 'losses',
     commits: ['6543ef62', '5d664bf2'],
-    where: [{ label: 'Job config YAML → train.reg_consistency_* (no form controls yet)' }],
+    where: [{ label: 'New Job → Auxiliary Losses → Regularization Consistency', href: '/jobs/new' }],
     configKeys: [
       'train.reg_consistency_loss',
       'train.reg_consistency_multiplier',

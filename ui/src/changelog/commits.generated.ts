@@ -5,12 +5,14 @@ import type { ChangelogCommit, ChangelogRange } from './types';
 export const CHANGELOG_BASE: ChangelogRange = {
   baseCommit: "4a7f28532ed6fe81d9f8c00718878bb3b8739015",
   baseVersion: "0.13.42",
-  headCommit: "ae2afe07b7da0773d94d8e23ba620095bf1bc7b4",
+  headCommit: "bf75fc4801a836013c143dc783d5255fa5ea1fc6",
   branch: "test",
   generatedAt: "2026-11-15",
 };
 
 export const CHANGELOG_COMMITS: ChangelogCommit[] = [
+  { hash: "bf75fc4801a836013c143dc783d5255fa5ea1fc6", shortHash: "bf75fc48", date: "2026-11-15", type: "feat", scope: "ui", subject: "expose auxiliary-loss and optimizer controls" },
+  { hash: "fa9aaeaa3d556706e4c60fab72f1a0f6d112a91f", shortHash: "fa9aaeaa", date: "2026-11-15", type: "chore", scope: "changelog", subject: "note loss type options" },
   { hash: "ae2afe07b7da0773d94d8e23ba620095bf1bc7b4", shortHash: "ae2afe07", date: "2026-11-15", type: "feat", scope: "ui", subject: "expose pseudo-huber and band-weighted loss types" },
   { hash: "6a52bdb188e3b02a79ae77e4356c0507463e0651", shortHash: "6a52bdb1", date: "2026-11-15", type: "docs", scope: null, subject: "add AGENTS.md with changelog reminder" },
   { hash: "cfe213e15f793cb4e48180a6219ac9e2f408ded9", shortHash: "cfe213e1", date: "2026-11-15", type: "feat", scope: "changelog", subject: "add changelog page and sidebar link" },
