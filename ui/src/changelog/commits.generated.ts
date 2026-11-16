@@ -5,12 +5,14 @@ import type { ChangelogCommit, ChangelogRange } from './types';
 export const CHANGELOG_BASE: ChangelogRange = {
   baseCommit: "4a7f28532ed6fe81d9f8c00718878bb3b8739015",
   baseVersion: "0.13.42",
-  headCommit: "bf75fc4801a836013c143dc783d5255fa5ea1fc6",
+  headCommit: "2889c8ff58d9063c2dbea14b77a2e63b1b3d7c0f",
   branch: "test",
   generatedAt: "2026-11-15",
 };
 
 export const CHANGELOG_COMMITS: ChangelogCommit[] = [
+  { hash: "2889c8ff58d9063c2dbea14b77a2e63b1b3d7c0f", shortHash: "2889c8ff", date: "2026-11-15", type: "fix", scope: "training", subject: "make Save/Sample Next Step work for legacy trainers" },
+  { hash: "e84a643aaa7a3591f08129063e221dcb1fad0e43", shortHash: "e84a643a", date: "2026-11-15", type: "chore", scope: "changelog", subject: "note new run controls" },
   { hash: "bf75fc4801a836013c143dc783d5255fa5ea1fc6", shortHash: "bf75fc48", date: "2026-11-15", type: "feat", scope: "ui", subject: "expose auxiliary-loss and optimizer controls" },
   { hash: "fa9aaeaa3d556706e4c60fab72f1a0f6d112a91f", shortHash: "fa9aaeaa", date: "2026-11-15", type: "chore", scope: "changelog", subject: "note loss type options" },
   { hash: "ae2afe07b7da0773d94d8e23ba620095bf1bc7b4", shortHash: "ae2afe07", date: "2026-11-15", type: "feat", scope: "ui", subject: "expose pseudo-huber and band-weighted loss types" },

@@ -4,6 +4,22 @@ export const CHANGELOG_REPO_URL = 'https://github.com/laakmann/ai-toolkit';
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    id: 'save-sample-next-step-legacy',
+    title: 'Save and Sample Next Step fixed for older jobs',
+    summary:
+      'The gear-menu actions now reach the trainer for jobs saved with the retired ui_trainer or sd_trainer process types. Those trainers never read the save_now / sample_now flags, so the menu item appeared to do nothing.',
+    bullets: [
+      'UITrainer is now an alias of DiffusionTrainer, so it inherits the job-flag handling and missing-column repair.',
+      'The launcher runs ui_trainer / sd_trainer jobs as diffusion_trainer without rewriting the saved config.',
+      'A forced sample logs when it runs and says so when the job has no sample prompts.',
+    ],
+    date: '2026-11-15',
+    kind: 'fix',
+    area: 'reliability',
+    commits: ['2889c8ff'],
+    where: [{ label: 'Job → gear menu → Save Next Step / Sample Next Step', href: '/jobs' }],
+  },
+  {
     id: 'missing-run-controls',
     title: 'Form controls for previously YAML-only settings',
     summary:
