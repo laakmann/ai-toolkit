@@ -1,5 +1,6 @@
 import copy
 import json
+import math
 import os
 import random
 import traceback
@@ -732,26 +733,132 @@ def dto_collation(batch: List['FileItemDTO']):
     )
 
 
-def build_repeat_weights(datasets) -> List[float]:
-    """Per-index sampling weights for a concatenated dataset.
+def dataset_index_weights(dataset) -> List[float]:
+    """Per-sampler-index weights for one dataset.
 
     Without buckets each index is one image. With buckets each index is a batch
     built by the dataset, so its weight is the mean weight of the batch's items.
-    Whole-number repeats produce weight 1.0 and never reach this path.
+    """
+    if dataset.dataset_config.buckets:
+        weights: List[float] = []
+        for batch in dataset.batch_indices:
+            batch_weights = [
+                float(getattr(dataset.file_list[i], 'repeat_weight', 1.0))
+                for i in batch
+            ]
+            weights.append(sum(batch_weights) / max(1, len(batch_weights)))
+        return weights
+    return [float(getattr(item, 'repeat_weight', 1.0)) for item in dataset.file_list]
+
+
+def build_repeat_weights(datasets) -> List[float]:
+    """Per-index sampling weights for a concatenated dataset.
+
+    Whole-number repeats produce weight 1.0 and never reach the weighted-sampler
+    path, but the weights are built the same way so the two stay comparable.
     """
     weights: List[float] = []
     for dataset in datasets:
-        if dataset.dataset_config.buckets:
-            for batch in dataset.batch_indices:
-                batch_weights = [
-                    float(getattr(dataset.file_list[i], 'repeat_weight', 1.0))
-                    for i in batch
-                ]
-                weights.append(sum(batch_weights) / max(1, len(batch_weights)))
-        else:
-            for item in dataset.file_list:
-                weights.append(float(getattr(item, 'repeat_weight', 1.0)))
+        weights.extend(dataset_index_weights(dataset))
     return weights
+
+
+def uses_weighted_sampler(datasets) -> bool:
+    """True when any dataset needs fractional-repeat weighted sampling."""
+    for dataset in datasets:
+        configs = getattr(dataset, 'source_configs', None) or [dataset.dataset_config]
+        for config in configs:
+            if not float(config.num_repeats).is_integer():
+                return True
+    return False
+
+
+def _sampling_label(dataset) -> str:
+    config = dataset.dataset_config
+    path = getattr(config, 'folder_path', None) or getattr(config, 'dataset_path', None)
+    label = os.path.basename(str(path).rstrip('/\\')) if path else 'dataset'
+    if not label:
+        label = 'dataset'
+    source_configs = getattr(dataset, 'source_configs', None) or []
+    if getattr(dataset, 'is_pooled', False) and len(source_configs) > 1:
+        label = f"{label} (pooled x{len(source_configs)})"
+    return label
+
+
+def sampling_report(datasets, total_steps=None) -> List[dict]:
+    """Expected sampler statistics for a built list of datasets.
+
+    ``share`` is the fraction of optimizer draws (steps) a dataset is expected to
+    receive. ``visits_per_item`` is that share spread over the run and over the
+    dataset's file items, and ``never_seen`` is ``exp(-visits_per_item)``, the
+    chance a given item is never drawn at all. With the normal shuffle path all
+    items are visited exactly once per epoch, so ``never_seen`` is reported as 0.
+
+    These are expectations. The weighted sampler draws with replacement, so
+    individual epochs can miss items even when the run average is healthy.
+    """
+    weighted = uses_weighted_sampler(datasets)
+    rows: List[dict] = []
+    for dataset in datasets:
+        weights = dataset_index_weights(dataset)
+        rows.append({
+            'label': _sampling_label(dataset),
+            'items': len(dataset.file_list),
+            'indices': len(weights),
+            'mass': float(sum(weights)),
+            'images_per_draw': dataset.batch_size if dataset.dataset_config.buckets else 1,
+        })
+
+    total_mass = sum(row['mass'] for row in rows)
+    draws_per_epoch = max(1, int(round(total_mass))) if weighted else None
+    total_steps = None if total_steps is None else max(0, int(total_steps))
+
+    for row in rows:
+        share = row['mass'] / total_mass if total_mass > 0 else 0.0
+        row['share'] = share
+        row['draws_per_epoch'] = draws_per_epoch * share if weighted else row['indices']
+        if total_steps is not None and row['items'] > 0:
+            draws = share * total_steps
+            visits = draws * row['images_per_draw'] / row['items']
+            row['visits_per_item'] = visits
+            row['never_seen'] = math.exp(-visits) if weighted else 0.0
+        else:
+            row['visits_per_item'] = None
+            row['never_seen'] = None
+    return rows
+
+
+def print_sampling_report(datasets, total_steps=None) -> None:
+    """Log the expected dataset mix once, so fractional repeats are verifiable."""
+    datasets = list(datasets)
+    if not datasets:
+        return
+    rows = sampling_report(datasets, total_steps=total_steps)
+    weighted = uses_weighted_sampler(datasets)
+    if weighted:
+        draws = max(1, int(round(sum(row['mass'] for row in rows))))
+        print_acc(
+            f"[AITK] Sampling: weighted random with replacement "
+            f"({draws} draws per epoch, expected values over the whole run)"
+        )
+    else:
+        print_acc(
+            "[AITK] Sampling: shuffle without replacement "
+            "(every item once per epoch, exact coverage)"
+        )
+    for row in rows:
+        visits = row['visits_per_item']
+        unseen = row['never_seen']
+        if visits is None:
+            detail = "run length unknown"
+        elif weighted:
+            detail = f"~{visits:.3g} visits/item, ~{unseen * 100:.1f}% unseen"
+        else:
+            detail = f"~{visits:.3g} visits/item, exact coverage"
+        print_acc(
+            f"[AITK]   {row['label']}: {row['share'] * 100:.1f}% of draws, "
+            f"{row['items']} items, {detail}"
+        )
 
 
 def get_dataloader_from_datasets(
@@ -812,9 +919,7 @@ def get_dataloader_from_datasets(
 
     # Fractional repeats cannot be expressed as file-list duplication, so use a
     # weighted sampler. Whole-number repeats keep the old exact-shuffle path.
-    use_weighted_sampler = any(
-        not float(config.num_repeats).is_integer() for config in dataset_config_list
-    )
+    use_weighted_sampler = uses_weighted_sampler(datasets)
     sampler = None
     if use_weighted_sampler:
         weights = build_repeat_weights(datasets)

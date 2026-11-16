@@ -9,6 +9,7 @@ import DatasetAugmentationsSection from '@/components/DatasetAugmentationsSectio
 import {
   FIXED_STEP_TIMESTEP_TYPES,
   RANGE_IGNORING_TIMESTEP_TYPES,
+  TIMESTEP_BIAS_OPTIONS,
   TIMESTEP_TYPE_OPTIONS,
   type AuditIssue,
 } from '@/app/jobs/new/audit';
@@ -255,6 +256,7 @@ export default function DatasetTrainingSection({
     dataset.timestep_type,
     dataset.min_denoising_steps,
     dataset.max_denoising_steps,
+    dataset.content_or_style,
     dataset.timestep_weights,
   ].some(isDefined);
   const [showOverrides, setShowOverrides] = useState(hasTimestepOverride);
@@ -307,6 +309,7 @@ export default function DatasetTrainingSection({
               setDataset('timestep_type', undefined);
               setDataset('min_denoising_steps', undefined);
               setDataset('max_denoising_steps', undefined);
+              setDataset('content_or_style', undefined);
               setDataset('timestep_weights', undefined);
             }
           }}
@@ -327,6 +330,19 @@ export default function DatasetTrainingSection({
             ...TIMESTEP_TYPE_OPTIONS,
           ]}
           onChange={value => setDataset('timestep_type', value === '' ? undefined : value)}
+        />
+        <SelectInput
+          label="Timestep Bias"
+          value={String(dataset.content_or_style || '')}
+          disabled={disabled || !overridesActive || ignoresRange}
+          options={[
+            {
+              value: '',
+              label: `Inherit global (${train.content_or_style || 'balanced'})`,
+            },
+            ...TIMESTEP_BIAS_OPTIONS,
+          ]}
+          onChange={value => setDataset('content_or_style', value === '' ? undefined : value)}
         />
         <NumberInput
           label="Min Denoising Steps"
@@ -355,7 +371,7 @@ export default function DatasetTrainingSection({
 
       {overridesActive && fixedStep ? (
         <div className="text-xs text-amber-400">
-          {effectiveType} selects a fixed step set, so min/max ranges and weights are not used.
+          {effectiveType} selects a fixed step set, so min/max ranges, bias, and weights are not used.
         </div>
       ) : null}
       {overridesActive && effectiveType === 'next_sample' ? (
@@ -387,6 +403,17 @@ export default function DatasetTrainingSection({
         </div>
 
         <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+          <NumberInput
+            label="High-Pass Bands"
+            docKey="datasets.loss_highpass_bands"
+            value={toNumber(dataset.loss_highpass_bands)}
+            allowEmpty
+            min={0}
+            max={4}
+            disabled={disabled}
+            placeholder={`global ${toNumber((train as any).loss_highpass_bands) ?? 0}`}
+            onChange={value => setDataset('loss_highpass_bands', value === null ? undefined : value)}
+          />
           <NumberInput
             label="Face Suppression Weight"
             value={toNumber(dataset.face_suppression_weight)}

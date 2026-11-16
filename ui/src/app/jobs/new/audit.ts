@@ -54,6 +54,16 @@ export const TIMESTEP_TYPE_OPTIONS: SelectOption[] = [
 
 export const TIMESTEP_TYPES: string[] = TIMESTEP_TYPE_OPTIONS.map(option => option.value);
 
+// Cubic timestep bias. Shared by the global Training select and the per-dataset
+// override so imported configs always show a real value.
+export const TIMESTEP_BIAS_OPTIONS: SelectOption[] = [
+  { value: 'balanced', label: 'Balanced' },
+  { value: 'content', label: 'High Noise' },
+  { value: 'style', label: 'Low Noise' },
+];
+
+export const TIMESTEP_BIASES: string[] = TIMESTEP_BIAS_OPTIONS.map(option => option.value);
+
 export const FIXED_STEP_TIMESTEP_TYPES = new Set(['one_step', 'two_step', 'four_step', 'eight_step']);
 
 /** Types that do not use the normal [min, max] timestep window. */
@@ -288,6 +298,46 @@ export function auditJobConfig({ config, arch }: AuditContext): AuditIssue[] {
   }
 
   // ---------------------------------------------------------
+  // High-pass loss rules
+  // ---------------------------------------------------------
+  const globalHighpass = asNumber((train as any).loss_highpass_bands) ?? 0;
+  const lossType = String(train?.loss_type || 'mse');
+  if (globalHighpass !== 0 && (globalHighpass < 0 || globalHighpass > 4)) {
+    add({
+      id: 'train.loss_highpass_bands.range',
+      path: 'train.loss_highpass_bands',
+      severity: 'error',
+      section: 'Training',
+      target: 'training',
+      title: 'Invalid high-pass band count',
+      message: 'High-pass bands must be between 0 (off) and 4.',
+    });
+  }
+  if (globalHighpass > 0 && lossType !== 'mse') {
+    add({
+      id: 'train.loss_highpass_bands.loss_type',
+      path: 'train.loss_highpass_bands',
+      severity: 'error',
+      section: 'Training',
+      target: 'training',
+      title: 'High-pass loss needs MSE',
+      message: `The high-pass loss defines its own residual metric, so it requires Loss Type "Mean Squared Error" (currently "${lossType}").`,
+    });
+  }
+  if (globalHighpass > 0) {
+    add({
+      id: 'train.loss_highpass_bands.magnitude',
+      path: 'train.loss_highpass_bands',
+      severity: 'info',
+      section: 'Training',
+      target: 'training',
+      title: 'Loss values are not comparable',
+      message:
+        'The high-pass loss keeps only fine detail, so its value is much smaller than a full-band MSE and cannot be compared with earlier runs. Prefer the per-dataset override so other datasets keep the normal loss.',
+    });
+  }
+
+  // ---------------------------------------------------------
   // Per-dataset timestep rules
   // ---------------------------------------------------------
   datasets.forEach((dataset, index) => {
@@ -308,6 +358,66 @@ export function auditJobConfig({ config, arch }: AuditContext): AuditIssue[] {
         target,
         title: 'Unknown timestep type',
         message: `"${dataset.timestep_type}" is not a recognized timestep type.`,
+      });
+    }
+
+    if (hasValue(dataset, 'content_or_style') && !TIMESTEP_BIASES.includes(String(dataset.content_or_style))) {
+      add({
+        id: `dataset.${index}.content_or_style.invalid`,
+        path: `datasets[${index}].content_or_style`,
+        severity: 'error',
+        section: label,
+        target,
+        title: 'Unknown timestep bias',
+        message: `"${dataset.content_or_style}" is not a recognized timestep bias. Use balanced, content, or style.`,
+      });
+    }
+
+    if (hasValue(dataset, 'content_or_style') && RANGE_IGNORING_TIMESTEP_TYPES.has(type)) {
+      add({
+        id: `dataset.${index}.content_or_style.ignored`,
+        path: `datasets[${index}].content_or_style`,
+        severity: 'warning',
+        section: label,
+        target,
+        title: 'Timestep bias is unused',
+        message: `The "${type}" timestep type selects its own steps, so this dataset's timestep bias is ignored.`,
+      });
+    }
+
+    const datasetHighpass = asNumber(dataset.loss_highpass_bands);
+    if (datasetHighpass !== null && (datasetHighpass < 0 || datasetHighpass > 4)) {
+      add({
+        id: `dataset.${index}.loss_highpass_bands.range`,
+        path: `datasets[${index}].loss_highpass_bands`,
+        severity: 'error',
+        section: label,
+        target: `dataset-${index}-aux`,
+        title: 'Invalid high-pass band count',
+        message: 'High-pass bands must be between 0 (normal loss) and 4.',
+      });
+    }
+    if (datasetHighpass !== null && datasetHighpass > 0 && lossType !== 'mse') {
+      add({
+        id: `dataset.${index}.loss_highpass_bands.loss_type`,
+        path: `datasets[${index}].loss_highpass_bands`,
+        severity: 'error',
+        section: label,
+        target: `dataset-${index}-aux`,
+        title: 'High-pass loss needs MSE',
+        message: `This dataset uses the high-pass loss but Loss Type is "${lossType}". Choose Mean Squared Error.`,
+      });
+    }
+    if (datasetHighpass !== null && datasetHighpass > 0 && datasets.length > 1 && asNumber(train?.batch_size) !== 1) {
+      add({
+        id: `dataset.${index}.loss_highpass_bands.mixed_batch`,
+        path: `datasets[${index}].loss_highpass_bands`,
+        severity: 'error',
+        section: label,
+        target: `dataset-${index}-aux`,
+        title: 'High-pass loss needs a homogeneous batch',
+        message:
+          'A per-dataset high-pass band count applies to the whole batch. Use batch_size 1 or a batch containing only this dataset.',
       });
     }
 
@@ -348,7 +458,7 @@ export function auditJobConfig({ config, arch }: AuditContext): AuditIssue[] {
       });
     }
 
-    if (rangeOverride && datasets.length > 1 && asNumber(train?.batch_size) !== 1) {
+    if ((rangeOverride || hasValue(dataset, 'content_or_style')) && datasets.length > 1 && asNumber(train?.batch_size) !== 1) {
       add({
         id: `dataset.${index}.timestep_range.mixed_batch`,
         path: `datasets[${index}].timestep_type`,
@@ -357,7 +467,7 @@ export function auditJobConfig({ config, arch }: AuditContext): AuditIssue[] {
         target,
         title: 'Dataset timestep override needs a homogeneous batch',
         message:
-          'Dataset-level timestep type/range overrides require batch_size 1 or a batch containing only this dataset. Timestep weights are per-sample and do not have this restriction.',
+          'Dataset-level timestep type/range/bias overrides require batch_size 1 or a batch containing only this dataset. Timestep weights are per-sample and do not have this restriction.',
       });
     }
 

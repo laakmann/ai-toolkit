@@ -31,7 +31,7 @@ import SampleControlImage from '@/components/SampleControlImage';
 import DatasetTrainingSection from '@/components/DatasetTrainingSection';
 import PretrainedLoraInput from '@/components/PretrainedLoraInput';
 import AuxiliaryLossSettings from '@/components/AuxiliaryLossSettings';
-import { TIMESTEP_TYPE_OPTIONS, type AuditIssue } from './audit';
+import { TIMESTEP_BIAS_OPTIONS, TIMESTEP_TYPE_OPTIONS, type AuditIssue } from './audit';
 import { FlipHorizontal2, FlipVertical2 } from 'lucide-react';
 import { handleModelArchChange } from './utils';
 import { IoFlaskSharp } from 'react-icons/io5';
@@ -852,11 +852,7 @@ export default function SimpleJob({
                     className="pt-2"
                     value={jobConfig.config.process[0].train.content_or_style}
                     onChange={value => setJobConfig(value, 'config.process[0].train.content_or_style')}
-                    options={[
-                      { value: 'balanced', label: 'Balanced' },
-                      { value: 'content', label: 'High Noise' },
-                      { value: 'style', label: 'Low Noise' },
-                    ]}
+                    options={TIMESTEP_BIAS_OPTIONS}
                   />
                   <SelectInput
                     label="Loss Type"
@@ -872,6 +868,18 @@ export default function SimpleJob({
                       { value: 'band', label: 'Band-Weighted' },
                       { value: 'stepped', label: 'Stepped Recovery' },
                     ]}
+                  />
+                  <NumberInput
+                    label="High-Pass Bands"
+                    className="pt-2"
+                    docKey="train.loss_highpass_bands"
+                    value={jobConfig.config.process[0].train.loss_highpass_bands ?? 0}
+                    onChange={value =>
+                      setJobConfig(value ?? 0, 'config.process[0].train.loss_highpass_bands')
+                    }
+                    placeholder="0 = off"
+                    min={0}
+                    max={4}
                   />
                   {modelArch?.additionalSections?.includes('train.audio_loss_multiplier') && (
                     <NumberInput

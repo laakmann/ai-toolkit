@@ -140,8 +140,10 @@ export interface DatasetConfig {
   timestep_type?: string | null;
   min_denoising_steps?: number | null;
   max_denoising_steps?: number | null;
+  content_or_style?: string | null;
   timestep_weights?: number[] | null;
   diffusion_loss_weight?: number;
+  loss_highpass_bands?: number | null;
   depth_loss_weight?: number;
   depth_loss_min_t?: number;
   depth_loss_max_t?: number;
@@ -243,6 +245,7 @@ export interface TrainConfig {
   blank_prompt_preservation_multiplier?: number;
   switch_boundary_every: number;
   loss_type: 'mse' | 'mae' | 'pseudo_huber' | 'wavelet' | 'band' | 'stepped';
+  loss_highpass_bands?: number;
   do_differential_guidance?: boolean;
   differential_guidance_scale?: number;
   pool_datasets?: boolean;

@@ -416,7 +416,11 @@ class TrainConfig:
     def __init__(self, **kwargs):
         self.noise_scheduler = kwargs.get('noise_scheduler', 'ddpm')
         self.content_or_style: ContentOrStyleType = kwargs.get('content_or_style', 'balanced')
-        self.content_or_style_reg: ContentOrStyleType = kwargs.get('content_or_style', 'balanced')
+        # Reg datasets keep inheriting the global bias unless overridden, which
+        # is what the old typo did unconditionally.
+        self.content_or_style_reg: ContentOrStyleType = kwargs.get(
+            'content_or_style_reg', self.content_or_style
+        )
         self.steps: int = kwargs.get('steps', 1000)
         self.lr = kwargs.get('lr', 1e-6)
         self.unet_lr = kwargs.get('unet_lr', self.lr)
@@ -606,6 +610,20 @@ class TrainConfig:
         self.correct_pred_norm_multiplier = kwargs.get('correct_pred_norm_multiplier', 1.0)
 
         self.loss_type = kwargs.get('loss_type', 'mse') # mse, mae, wavelet, band, pixelspace, mean_flow, pseudo_huber
+
+        # Replace the diffusion loss with MSE on the finest N Laplacian bands of
+        # the residual. Coarse structure then carries no gradient, so a dataset
+        # can teach texture without teaching content. 0 disables it; it requires
+        # loss_type: mse because it defines its own residual metric.
+        self.loss_highpass_bands: int = int(kwargs.get('loss_highpass_bands', 0) or 0)
+        if self.loss_highpass_bands < 0 or self.loss_highpass_bands > 4:
+            raise ValueError(
+                f"loss_highpass_bands must be between 0 and 4, got {self.loss_highpass_bands}"
+            )
+        if self.loss_highpass_bands > 0 and self.loss_type != 'mse':
+            raise ValueError(
+                f"loss_highpass_bands requires loss_type: mse, got {self.loss_type!r}"
+            )
         
         # do the loss on a timestep to 0 prediction
         self.t0_loss_target = kwargs.get('t0_loss_target', False)
@@ -1230,6 +1248,18 @@ class DatasetConfig:
         self.timestep_type = kwargs.get("timestep_type", None)
         self.min_denoising_steps = kwargs.get("min_denoising_steps", None)
         self.max_denoising_steps = kwargs.get("max_denoising_steps", None)
+        # Optional per-dataset override of the global content/style (timestep
+        # bias). None inherits, so only datasets that opt in are biased.
+        self.content_or_style: Union[ContentOrStyleType, None] = kwargs.get(
+            "content_or_style", None
+        )
+        if self.content_or_style is not None and self.content_or_style not in (
+            'balanced', 'content', 'style'
+        ):
+            raise ValueError(
+                f"content_or_style must be one of balanced, content, style, "
+                f"got {self.content_or_style!r}"
+            )
         # Relative sampling weights across equal-count buckets of the active
         # timestep range. Index 0 is the noisiest end. Biases which timesteps
         # the model sees; it does not reweight the loss.
@@ -1246,6 +1276,15 @@ class DatasetConfig:
         self.replacements: List[str] = kwargs.get('replacements', [])
         self.loss_multiplier: float = kwargs.get('loss_multiplier', 1.0)
         self.diffusion_loss_weight: Union[float, None] = kwargs.get('diffusion_loss_weight', None)
+        # Per-dataset override for the high-pass loss. None inherits the global
+        # value; 0 keeps the full-band loss for this dataset.
+        self.loss_highpass_bands: Union[int, None] = kwargs.get('loss_highpass_bands', None)
+        if self.loss_highpass_bands is not None:
+            self.loss_highpass_bands = int(self.loss_highpass_bands)
+            if self.loss_highpass_bands < 0 or self.loss_highpass_bands > 4:
+                raise ValueError(
+                    f"loss_highpass_bands must be between 0 and 4, got {self.loss_highpass_bands}"
+                )
         self.depth_loss_weight: Union[float, None] = kwargs.get('depth_loss_weight', None)
         self.depth_loss_min_t: Union[float, None] = kwargs.get('depth_loss_min_t', None)
         self.depth_loss_max_t: Union[float, None] = kwargs.get('depth_loss_max_t', None)

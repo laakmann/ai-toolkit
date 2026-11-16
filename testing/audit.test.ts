@@ -456,3 +456,98 @@ test('countIssues groups by severity', () => {
   ]);
   assert.deepEqual(counts, { error: 1, warning: 1, info: 1, total: 3 });
 });
+
+test('per-dataset timestep bias is accepted', () => {
+  const issues = auditJobConfig({
+    config: baseConfig({ dataset: { content_or_style: 'style' } }),
+    arch,
+  });
+  assert.deepEqual(issues, []);
+});
+
+test('unknown per-dataset timestep bias is an error', () => {
+  const issues = auditJobConfig({
+    config: baseConfig({ dataset: { content_or_style: 'low' } }),
+    arch,
+  });
+  const issue = issues.find(item => item.id.includes('content_or_style.invalid'));
+  assert.ok(issue);
+  assert.equal(issue?.severity, 'error');
+});
+
+test('per-dataset bias is flagged when fixed steps are used', () => {
+  const issues = auditJobConfig({
+    config: baseConfig({
+      train: { timestep_type: 'two_step' },
+      dataset: { content_or_style: 'style' },
+    }),
+    arch,
+  });
+  const issue = issues.find(item => item.id.includes('content_or_style.ignored'));
+  assert.ok(issue);
+  assert.equal(issue?.severity, 'warning');
+});
+
+test('per-dataset bias needs a homogeneous batch', () => {
+  const config = baseConfig({
+    train: { batch_size: 2 },
+    dataset: { content_or_style: 'style' },
+  });
+  config.config.process[0].datasets.push({ folder_path: '/data/b', resolution: [512], num_frames: 1 });
+  const issues = auditJobConfig({ config, arch });
+  const issue = issues.find(item => item.id.includes('timestep_range.mixed_batch'));
+  assert.ok(issue);
+  assert.equal(issue?.severity, 'error');
+});
+
+test('high-pass bands is valid with mse', () => {
+  const issues = auditJobConfig({
+    config: baseConfig({ train: { loss_highpass_bands: 2 } }),
+    arch,
+  });
+  assert.equal(issues.filter(issue => issue.severity === 'error').length, 0);
+  assert.ok(issues.some(issue => issue.id === 'train.loss_highpass_bands.magnitude'));
+});
+
+test('high-pass bands requires mse', () => {
+  const issues = auditJobConfig({
+    config: baseConfig({ train: { loss_highpass_bands: 2, loss_type: 'mae' } }),
+    arch,
+  });
+  const issue = issues.find(item => item.id === 'train.loss_highpass_bands.loss_type');
+  assert.ok(issue);
+  assert.equal(issue?.severity, 'error');
+});
+
+test('high-pass bands range is validated', () => {
+  const issues = auditJobConfig({
+    config: baseConfig({ train: { loss_highpass_bands: 9 } }),
+    arch,
+  });
+  assert.ok(issues.some(item => item.id === 'train.loss_highpass_bands.range' && item.severity === 'error'));
+});
+
+test('per-dataset high-pass bands errors without mse', () => {
+  const issues = auditJobConfig({
+    config: baseConfig({
+      train: { loss_type: 'mae' },
+      dataset: { loss_highpass_bands: 2 },
+    }),
+    arch,
+  });
+  const issue = issues.find(item => item.id.includes('loss_highpass_bands.loss_type'));
+  assert.ok(issue);
+  assert.equal(issue?.severity, 'error');
+});
+
+test('per-dataset high-pass bands needs a homogeneous batch', () => {
+  const config = baseConfig({
+    train: { batch_size: 2 },
+    dataset: { loss_highpass_bands: 2 },
+  });
+  config.config.process[0].datasets.push({ folder_path: '/data/b', resolution: [512], num_frames: 1 });
+  const issues = auditJobConfig({ config, arch });
+  const issue = issues.find(item => item.id.includes('loss_highpass_bands.mixed_batch'));
+  assert.ok(issue);
+  assert.equal(issue?.severity, 'error');
+});

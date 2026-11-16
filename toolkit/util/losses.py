@@ -111,6 +111,42 @@ def _bands(x: torch.Tensor, levels: int) -> list:
     return [lows[k] - lows[k + 1] for k in range(levels)] + [lows[levels]]
 
 
+def _flatten_frames(x: torch.Tensor) -> torch.Tensor:
+    """(N, C, H, W) stays as-is; (N, C, T, H, W) becomes (N*T, C, H, W)."""
+    if x.dim() == 5:
+        return x.float().transpose(1, 2).flatten(0, 1)
+    return x.float()
+
+
+def highpass_residual_loss(pred, target, bands: int = 1):
+    """MSE on the finest ``bands`` Laplacian bands of the residual.
+
+    Low-passing the residual ``bands`` times and subtracting that leaves only
+    detail finer than 2**bands cells. Coarse structure (layout, identity,
+    large shapes) contributes no gradient, so this trains texture and edges
+    without reinforcing content. The filter is linear, so it works on x0,
+    velocity or epsilon residuals alike; they differ by a per-sample scalar.
+
+    ``bands <= 0`` or a non-image tensor falls back to plain MSE. Returns an
+    elementwise loss shaped like ``pred``.
+    """
+    if pred.shape != target.shape:
+        raise ValueError(
+            f"highpass_residual_loss shape mismatch: {tuple(pred.shape)} vs {tuple(target.shape)}"
+        )
+    bands = int(bands)
+    if bands <= 0 or pred.dim() not in (4, 5):
+        return F.mse_loss(pred.float(), target.float(), reduction="none")
+
+    shape = pred.shape
+    residual = _flatten_frames(pred - target)
+    lows = _band_lows(residual, bands)
+    loss = (residual - lows[-1]).pow(2)
+    if pred.dim() == 5:
+        loss = loss.view(shape[0], shape[2], shape[1], *shape[-2:]).transpose(1, 2)
+    return loss
+
+
 def band_loss(pred, target, latents, noise, timesteps, is_flow_matching, scheduler, levels: int = 3):
     """MSE on a per-sample frequency-filtered residual: each Laplacian band of the residual is
     weighted by how recoverable that band is at the sample's noise level, snr_k / (1 + snr_k) with
@@ -124,10 +160,8 @@ def band_loss(pred, target, latents, noise, timesteps, is_flow_matching, schedul
     if pred.dim() not in (4, 5):
         return F.mse_loss(pred, target, reduction="none")
     n = shape[0]
-    if pred.dim() == 5:  # video: bands over (H, W) of every frame
-        flat = lambda x: x.float().transpose(1, 2).flatten(0, 1)
-    else:
-        flat = lambda x: x.float()
+    # video: bands over (H, W) of every frame
+    flat = _flatten_frames
     with torch.no_grad():
         clean_b = _bands(flat(latents.to(pred.device)), levels)
         noise_b = _bands(flat(noise.to(pred.device)), levels)

@@ -415,6 +415,24 @@ const docs: { [key: string]: ConfigDoc } = {
       </>
     ),
   },
+  'dataset.content_or_style': {
+    title: 'Timestep Bias',
+    description: (
+      <>
+        Optional per-dataset override of the global Timestep Bias. Leave it on inherit to use the training-wide value.
+        <br />
+        <br />
+        <strong>Balanced</strong> samples timesteps uniformly. <strong>High Noise</strong> cubically favors the noisiest
+        end of the schedule, which is where layout and structure are decided. <strong>Low Noise</strong> favors the
+        clean end, where fine texture and detail are decided.
+        <br />
+        <br />
+        This is a soft bias, not a cutoff. Combine it with min/max denoising steps when you want a hard range. Fixed-step
+        timestep types ignore it. Like the other timestep overrides, it needs batch size 1 or a batch drawn entirely
+        from this dataset.
+      </>
+    ),
+  },
   'train.audio_loss_multiplier': {
     title: 'Audio Loss Multiplier',
     description: (
@@ -482,7 +500,8 @@ const docs: { [key: string]: ConfigDoc } = {
         weights. Lognorm blend and weighted need flow matching; other schedules fall back to linear.
         <br />
         <br />
-        A dataset can override this in its Timestep Overrides section; by default it inherits this value.
+        A dataset can override this in its Timestep Overrides section; by default it inherits this value. The separate
+        Timestep Bias control (Balanced / High Noise / Low Noise) can also be overridden per dataset.
       </>
     ),
   },
@@ -505,6 +524,40 @@ const docs: { [key: string]: ConfigDoc } = {
         <br />
         Wavelet, band-weighted, and stepped recovery need the model to expose a scheduler, so they are intended for
         image and video diffusion models. If in doubt, leave this on Mean Squared Error.
+      </>
+    ),
+  },
+  'train.loss_highpass_bands': {
+    title: 'High-Pass Bands',
+    description: (
+      <>
+        Replaces the diffusion loss with MSE on only the finest frequency bands of the error. Coarse structure (layout,
+        pose, identity, large shapes) then carries no gradient, so a dataset can teach texture and edge detail without
+        teaching content. 0 turns it off and keeps the normal loss.
+        <br />
+        <br />
+        Each band is one octave. <strong>1</strong> keeps only the finest band, which is very narrow;{' '}
+        <strong>2</strong> or <strong>3</strong> are the practical choices; <strong>4</strong> is the maximum. It requires
+        Loss Type <strong>Mean Squared Error</strong>, because it defines its own residual metric.
+        <br />
+        <br />
+        The reported loss becomes much smaller than a full-band MSE, so do not compare it with earlier runs. The
+        per-dataset version is usually the better tool: apply it to a texture/seed dataset and leave the rest of the
+        training on the normal loss.
+      </>
+    ),
+  },
+  'datasets.loss_highpass_bands': {
+    title: 'High-Pass Bands (dataset)',
+    description: (
+      <>
+        Optional per-dataset override of High-Pass Bands. Leave it empty to inherit the global value; set 0 to keep the
+        normal loss for this dataset.
+        <br />
+        <br />
+        This is the intended way to train a captionless texture or seed dataset: pair it with a low repeat count and a
+        low-noise timestep range, and the dataset can only contribute fine detail. The value applies to a whole batch, so
+        it needs batch size 1 or a batch containing only this dataset. It also requires Loss Type Mean Squared Error.
       </>
     ),
   },

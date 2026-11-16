@@ -45,7 +45,13 @@ from diffusers import EMAModel
 import math
 from toolkit.train_tools import precondition_model_outputs_flow_match
 from toolkit.models.diffusion_feature_extraction import DiffusionFeatureExtractor, load_dfe
-from toolkit.util.losses import wavelet_loss, stepped_loss, band_loss, augmentation_restoration_loss
+from toolkit.util.losses import (
+    wavelet_loss,
+    stepped_loss,
+    band_loss,
+    highpass_residual_loss,
+    augmentation_restoration_loss,
+)
 from toolkit.loss_split import resolve_loss_split
 from toolkit.latent_perceptual import is_supported_arch
 import torch.nn.functional as F
@@ -2113,6 +2119,26 @@ class SDTrainer(BaseSDTrainProcess):
 
         return output, batch.tensor.to(self.device_torch, dtype=get_torch_dtype(self.train_config.dtype))
 
+    def resolve_loss_highpass_bands(self, batch) -> int:
+        """Bands for this batch's high-pass loss, or 0 for the plain loss.
+
+        Mirrors the other dataset-level loss overrides: the value must be the
+        same for every item in the batch. Batches are grouped by dataset when
+        buckets are enabled, so this only trips on pooled/mixed batches.
+        """
+        global_bands = int(getattr(self.train_config, 'loss_highpass_bands', 0) or 0)
+        values = set()
+        for file_item in getattr(batch, 'file_items', []) or []:
+            value = getattr(file_item.dataset_config, 'loss_highpass_bands', None)
+            values.add(global_bands if value is None else int(value))
+        if len(values) > 1:
+            raise ValueError(
+                "Dataset-level loss_highpass_bands requires batch_size == 1 or a "
+                f"homogeneous batch, got bands {sorted(values)}"
+            )
+        bands = values.pop() if values else global_bands
+        return max(0, bands)
+
     # you can expand these in a child class to make customization easier
     def calculate_loss(
             self,
@@ -2575,7 +2601,14 @@ class SDTrainer(BaseSDTrainProcess):
                 loss = loss * 10.0
             else:
                 loss = torch.nn.functional.mse_loss(pred.float(), target.float(), reduction="none")
-            
+
+            # Optional: keep only the fine detail of the residual so coarse
+            # structure (layout, identity) carries no gradient.
+            highpass_bands = self.resolve_loss_highpass_bands(batch)
+            if highpass_bands > 0:
+                loss = highpass_residual_loss(pred, target, highpass_bands)
+                self.additional_logs['loss/highpass_bands'] = highpass_bands
+
             loss = loss * local_loss_scale
             
             # apply model specific loss scaling

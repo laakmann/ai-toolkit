@@ -30,7 +30,12 @@ from toolkit.basic import value_map
 from toolkit.buckets import get_bucket_for_image_size
 from toolkit.clip_vision_adapter import ClipVisionAdapter
 from toolkit.custom_adapter import CustomAdapter
-from toolkit.data_loader import get_dataloader_from_datasets, trigger_dataloader_setup_epoch
+from toolkit.data_loader import (
+    get_dataloader_from_datasets,
+    get_dataloader_datasets,
+    print_sampling_report,
+    trigger_dataloader_setup_epoch,
+)
 from toolkit.data_transfer_object.data_loader import FileItemDTO, DataLoaderBatchDTO
 from toolkit.ema import ExponentialMovingAverage
 from toolkit.embedding import Embedding
@@ -275,10 +280,21 @@ class BaseSDTrainProcess(BaseTrainProcess):
                     f"[config] warning: dataset={dataset_name} min/max denoising steps are ignored "
                     f"with timestep_type={effective_type}"
                 )
+            if getattr(dataset, 'content_or_style', None) is not None and effective_type in range_ignoring_types:
+                print_acc(
+                    f"[config] warning: dataset={dataset_name} content_or_style is ignored "
+                    f"with timestep_type={effective_type}"
+                )
             if getattr(dataset, 'diffusion_loss_weight', None) is not None:
                 print_acc(
                     f"[config] warning: dataset={dataset_name} diffusion_loss_weight is not read by the trainer"
                 )
+            if getattr(dataset, 'loss_highpass_bands', None):
+                if self.train_config.loss_type != 'mse':
+                    raise ValueError(
+                        f"dataset={dataset_name} sets loss_highpass_bands but loss_type is "
+                        f"{self.train_config.loss_type!r}; the high-pass loss requires loss_type: mse"
+                    )
 
             dataset_depth_weight = getattr(dataset, 'depth_loss_weight', None) or 0
             if dataset_depth_weight > 0:
@@ -1363,6 +1379,7 @@ class BaseSDTrainProcess(BaseTrainProcess):
                     file_item.dataset_config.timestep_type is not None
                     or file_item.dataset_config.min_denoising_steps is not None
                     or file_item.dataset_config.max_denoising_steps is not None
+                    or file_item.dataset_config.content_or_style is not None
                     for file_item in batch.file_items
                 ])
                 if any_dataset_timestep_override and not (batch_size == 1 or all_items_share_dataset_config):
@@ -1371,6 +1388,10 @@ class BaseSDTrainProcess(BaseTrainProcess):
                     )
 
                 effective_timestep_type = self.train_config.timestep_type
+                effective_content_or_style = (
+                    self.train_config.content_or_style_reg if is_reg
+                    else self.train_config.content_or_style
+                )
                 min_noise_steps = self.train_config.min_denoising_steps
                 max_noise_steps = self.train_config.max_denoising_steps
                 dataset_override_active = False
@@ -1384,6 +1405,9 @@ class BaseSDTrainProcess(BaseTrainProcess):
                     if timestep_dataset_cfg.max_denoising_steps is not None:
                         max_noise_steps = timestep_dataset_cfg.max_denoising_steps
                         dataset_override_active = True
+                    if timestep_dataset_cfg.content_or_style is not None:
+                        effective_content_or_style = timestep_dataset_cfg.content_or_style
+                        dataset_override_active = True
 
                 batch.effective_timestep_type = effective_timestep_type
 
@@ -1391,7 +1415,7 @@ class BaseSDTrainProcess(BaseTrainProcess):
                     dataset_name = timestep_dataset_cfg.folder_path or timestep_dataset_cfg.dataset_path or "unknown"
                     dataset_name = os.path.basename(str(dataset_name).rstrip("/")) or "unknown"
                     print_acc(
-                        f"Dataset timestep override active: dataset={dataset_name}, timestep_type={effective_timestep_type}, min={min_noise_steps}, max={max_noise_steps}"
+                        f"Dataset timestep override active: dataset={dataset_name}, timestep_type={effective_timestep_type}, min={min_noise_steps}, max={max_noise_steps}, bias={effective_content_or_style}"
                     )
 
                 if self.model_config.refiner_name_or_path is not None:
@@ -1469,9 +1493,7 @@ class BaseSDTrainProcess(BaseTrainProcess):
                     
             with self.timer('prepare_timesteps_indices'):
 
-                content_or_style = self.train_config.content_or_style
-                if is_reg:
-                    content_or_style = self.train_config.content_or_style_reg
+                content_or_style = effective_content_or_style
 
                 if getattr(self.sd.noise_scheduler, 'fixed_train_sigmas', None) is not None:
                     # the scheduler's timesteps are the model's own sampling schedule
@@ -2516,6 +2538,13 @@ class BaseSDTrainProcess(BaseTrainProcess):
                 self.datasets, self.train_config.batch_size, self.sd,
                 pool_datasets=self.train_config.pool_datasets,
             )
+            # report the expected mix so fractional repeats / seed datasets are
+            # verifiable from the log instead of by hand
+            if self.accelerator.is_main_process:
+                print_sampling_report(
+                    get_dataloader_datasets(self.data_loader),
+                    total_steps=max(0, self.train_config.steps - self.step_num),
+                )
         if self.datasets_reg is not None:
             self.data_loader_reg = get_dataloader_from_datasets(
                 self.datasets_reg, self.train_config.batch_size, self.sd,
