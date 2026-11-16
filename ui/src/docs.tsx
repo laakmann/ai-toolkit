@@ -484,6 +484,86 @@ const docs: { [key: string]: ConfigDoc } = {
       </>
     ),
   },
+  'train.lr_scheduler': {
+    title: 'LR Scheduler',
+    description: (
+      <>
+        How the learning rate changes over the run. <strong>Constant</strong> keeps it fixed.{' '}
+        <strong>Linear decay</strong> and <strong>Cosine decay</strong> reduce it toward zero across the configured
+        Steps, and <strong>Cosine + restarts</strong> repeats that decay with warm restarts.{' '}
+        <strong>Constant + warmup</strong> ramps the rate up from zero over the warmup steps instead of starting at full
+        strength.
+        <br />
+        <br />
+        The schedule length is taken from Steps automatically. Leave this on Default unless a preset says otherwise.
+      </>
+    ),
+  },
+  'train.gradient_accumulation_steps': {
+    title: 'Accumulation Steps',
+    description: (
+      <>
+        How many loop iterations share one optimizer step. <code>1</code> steps every iteration, <code>N</code> steps
+        every N iterations, and <code>-1</code> accumulates for a whole epoch. This is the low-level counter; the
+        Gradient Accumulation field above controls how many batches are grouped into each iteration. Most runs should
+        leave this empty (1).
+      </>
+    ),
+  },
+  'train.max_grad_norm': {
+    title: 'Max Grad Norm',
+    description: (
+      <>
+        Clips the gradient norm before the optimizer step, which keeps a single bad batch from taking a huge step. The
+        default is 1.0; lower values are more conservative. It must be greater than zero, since a value of 0 would zero
+        the gradients instead of disabling clipping.
+      </>
+    ),
+  },
+  'train.reg_consistency_loss': {
+    title: 'Regularization Consistency',
+    description: (
+      <>
+        Keeps regularization items from drifting while other losses change the main objective. The current prediction
+        is compared with a detached prior prediction, and the result either replaces the reg diffusion loss or is added
+        to it. Only items from a dataset marked as regularization are affected.
+        <br />
+        <br />
+        The multiplier scales the term, and the criterion chooses between MSE, Smooth L1, their dead-zone variants (which
+        ignore per-item error below the tolerance), and cosine distance.
+      </>
+    ),
+  },
+  'train.bad_state_guard': {
+    title: 'Bad State Guard',
+    description: (
+      <>
+        Points at a folder of bad-state images (for example over-sharpened, plastic-looking, or otherwise broken
+        renders). At the configured probability it swaps one of those images in as the unconditional target and
+        penalizes predictions that move toward it. Requires a flow-matching model.
+        <br />
+        <br />
+        <strong>Standard</strong> adds a targeted-flow penalty on every sampled step. <strong>Adaptive repel</strong>{' '}
+        first scores whether the prediction is closer to the bad state than to the real target, and only adds extra
+        pressure above the trigger threshold. Warmup steps keeps repel off for the first part of the run, and the trigger
+        action chooses whether the repel term is added to the base penalty or replaces it.
+      </>
+    ),
+  },
+  'train.weight_noise': {
+    title: 'LoRA Weight Noise',
+    description: (
+      <>
+        Adds Gaussian noise to the LoRA weights after each optimizer step. <strong>Relative</strong> mode scales sigma by
+        the per-parameter RMS, so small and large layers get proportional noise; <strong>Absolute</strong> mode uses sigma
+        as-is. Bound norm rescales each parameter back to its pre-noise norm. Log Every writes the noise and weight norms
+        to the loss graph at that interval.
+        <br />
+        <br />
+        This is a regularizer, not a loss: it can slow convergence, so keep it off unless a preset recommends it.
+      </>
+    ),
+  },
   'train.augmentation_restoration_loss_weight': {
     title: 'Augmentation Restoration Loss',
     description: (

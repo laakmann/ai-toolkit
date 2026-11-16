@@ -456,6 +456,15 @@ export default function DatasetTrainingSection({
             ]}
             onChange={value => setDataset('loss_split', value === '' ? undefined : value)}
           />
+          <NumberInput
+            label="Reg Consistency Multiplier"
+            value={toNumber(dataset.reg_consistency_multiplier)}
+            allowEmpty
+            disabled={disabled}
+            placeholder="inherit (1.0)"
+            min={0}
+            onChange={value => setDataset('reg_consistency_multiplier', value === null ? undefined : value)}
+          />
         </div>
 
         <InlineIssues issues={auxIssues} className="mt-2" />

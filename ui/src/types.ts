@@ -171,6 +171,11 @@ export interface DatasetConfig {
   augmentation_restoration_loss_weight?: number;
   augmentation_restoration_loss_min_t?: number;
   augmentation_restoration_loss_max_t?: number;
+  reg_consistency_multiplier?: number | null;
+  reg_consistency_mode?: 'replace' | 'add' | null;
+  reg_consistency_loss_type?: string | null;
+  reg_consistency_tolerance?: number | null;
+  reg_consistency_smooth_l1_beta?: number | null;
   perceptual_restrict_to_body?: boolean;
   loss_split?: 'diffusion_depth' | 'sum' | null;
   control_path_1?: string | null;
@@ -246,6 +251,48 @@ export interface TrainConfig {
   validation_config?: ValidationConfig;
   do_guidance_loss?: boolean;
   guidance_loss_target?: number;
+  lr_scheduler?: 'constant' | 'linear' | 'cosine' | 'cosine_with_restarts' | 'constant_with_warmup';
+  lr_scheduler_params?: { [key: string]: any };
+  gradient_accumulation_steps?: number;
+  max_grad_norm?: number;
+  reg_consistency_loss?: boolean;
+  reg_consistency_multiplier?: number;
+  reg_consistency_mode?: 'replace' | 'add';
+  reg_consistency_loss_type?: 'mse' | 'smooth_l1' | 'mse_deadzone' | 'smooth_l1_deadzone' | 'cosine';
+  reg_consistency_tolerance?: number;
+  reg_consistency_smooth_l1_beta?: number;
+  bad_state_guard?: BadStateGuardConfig;
+  weight_noise?: WeightNoiseConfig;
+}
+
+export interface BadStateGuardConfig {
+  enabled?: boolean;
+  path?: string | null;
+  multiplier?: number;
+  probability?: number;
+  apply_to_reg?: boolean;
+  match_batch_resolution?: boolean;
+  cache_latents?: boolean;
+  match_strategy?: 'nearest_aspect' | 'random';
+  resize_mode?: 'contain' | 'cover' | 'stretch';
+  loss_type?: string;
+  mode?: 'standard' | 'adaptive_repel';
+  base_weight?: number;
+  on_trigger_action?: 'add' | 'replace_base';
+  triggered_repel_boost?: number;
+  repel_weight?: number;
+  repel_margin?: number;
+  trigger_threshold?: number;
+  max_repel_scale?: number;
+  warmup_steps?: number;
+}
+
+export interface WeightNoiseConfig {
+  enabled?: boolean;
+  mode?: 'relative' | 'absolute';
+  sigma?: number;
+  log_every?: number;
+  bound_norm?: boolean;
 }
 
 export interface QuantizeKwargsConfig {

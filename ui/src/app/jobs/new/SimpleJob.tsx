@@ -739,6 +739,28 @@ export default function SimpleJob({
                   required
                 />
                 <NumberInput
+                  label="Accumulation Steps"
+                  className="pt-2"
+                  docKey="train.gradient_accumulation_steps"
+                  value={jobConfig.config.process[0].train.gradient_accumulation_steps ?? null}
+                  onChange={value =>
+                    setJobConfig(value, 'config.process[0].train.gradient_accumulation_steps')
+                  }
+                  placeholder="eg. 1 (or -1 for a full epoch)"
+                  min={-1}
+                  allowEmpty
+                />
+                <NumberInput
+                  label="Max Grad Norm"
+                  className="pt-2"
+                  docKey="train.max_grad_norm"
+                  value={jobConfig.config.process[0].train.max_grad_norm ?? null}
+                  onChange={value => setJobConfig(value, 'config.process[0].train.max_grad_norm')}
+                  placeholder="eg. 1.0"
+                  min={0.01}
+                  allowEmpty
+                />
+                <NumberInput
                   label="Steps"
                   className="pt-2"
                   value={jobConfig.config.process[0].train.steps}
@@ -784,6 +806,34 @@ export default function SimpleJob({
                   min={0}
                   required
                 />
+                <SelectInput
+                  label="LR Scheduler"
+                  className="pt-2"
+                  docKey="train.lr_scheduler"
+                  value={jobConfig.config.process[0].train.lr_scheduler || ''}
+                  onChange={value => setJobConfig(value === '' ? undefined : value, 'config.process[0].train.lr_scheduler')}
+                  options={[
+                    { value: '', label: 'Default (constant)' },
+                    { value: 'constant', label: 'Constant' },
+                    { value: 'linear', label: 'Linear decay' },
+                    { value: 'cosine', label: 'Cosine decay' },
+                    { value: 'cosine_with_restarts', label: 'Cosine + restarts' },
+                    { value: 'constant_with_warmup', label: 'Constant + warmup' },
+                  ]}
+                />
+                {jobConfig.config.process[0].train.lr_scheduler === 'constant_with_warmup' && (
+                  <NumberInput
+                    label="Warmup Steps"
+                    className="pt-2"
+                    value={jobConfig.config.process[0].train.lr_scheduler_params?.num_warmup_steps ?? null}
+                    onChange={value =>
+                      setJobConfig(value, 'config.process[0].train.lr_scheduler_params.num_warmup_steps')
+                    }
+                    placeholder="eg. 1000"
+                    min={0}
+                    allowEmpty
+                  />
+                )}
               </div>
               {!isLlmModel && (
                 <div>

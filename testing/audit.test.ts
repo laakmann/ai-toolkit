@@ -351,6 +351,103 @@ test('augmentation restoration caching warning is off when caching is disabled',
   assert.ok(!issues.some(issue => issue.id === 'train.augmentation_restoration.cache_random_crop'));
 });
 
+test('bad state guard without a path is an error', () => {
+  const issues = auditJobConfig({
+    config: baseConfig({ train: { bad_state_guard: { enabled: true } } }),
+    arch,
+  });
+  const issue = issues.find(item => item.id === 'train.bad_state_guard.path.missing');
+  assert.ok(issue);
+  assert.equal(issue?.severity, 'error');
+});
+
+test('bad state guard with a path does not report a missing path', () => {
+  const issues = auditJobConfig({
+    config: baseConfig({ train: { bad_state_guard: { enabled: true, path: '/data/bad' } } }),
+    arch,
+  });
+  assert.ok(!issues.some(item => item.id === 'train.bad_state_guard.path.missing'));
+});
+
+test('adaptive repel warmup past the run length warns', () => {
+  const issues = auditJobConfig({
+    config: baseConfig({
+      train: {
+        steps: 500,
+        bad_state_guard: { enabled: true, path: '/data/bad', mode: 'adaptive_repel', warmup_steps: 500 },
+      },
+    }),
+    arch,
+  });
+  assert.ok(issues.some(item => item.id === 'train.bad_state_guard.warmup.too_long'));
+});
+
+test('bad state guard probability of zero warns', () => {
+  const issues = auditJobConfig({
+    config: baseConfig({ train: { bad_state_guard: { enabled: true, path: '/data/bad', probability: 0 } } }),
+    arch,
+  });
+  assert.ok(issues.some(item => item.id === 'train.bad_state_guard.probability.zero'));
+});
+
+test('reg consistency without a reg dataset warns', () => {
+  const issues = auditJobConfig({
+    config: baseConfig({ train: { reg_consistency_loss: true } }),
+    arch,
+  });
+  assert.ok(issues.some(item => item.id === 'train.reg_consistency.no_reg_dataset'));
+});
+
+test('reg consistency with a reg dataset does not warn about datasets', () => {
+  const issues = auditJobConfig({
+    config: baseConfig({ train: { reg_consistency_loss: true }, dataset: { is_reg: true } }),
+    arch,
+  });
+  assert.ok(!issues.some(item => item.id === 'train.reg_consistency.no_reg_dataset'));
+});
+
+test('unknown reg consistency criterion is an error', () => {
+  const issues = auditJobConfig({
+    config: baseConfig({
+      train: { reg_consistency_loss: true, reg_consistency_loss_type: 'l1' },
+      dataset: { is_reg: true },
+    }),
+    arch,
+  });
+  const issue = issues.find(item => item.id === 'train.reg_consistency.loss_type.invalid');
+  assert.ok(issue);
+  assert.equal(issue?.severity, 'error');
+});
+
+test('reg consistency tolerance outside a dead zone warns', () => {
+  const issues = auditJobConfig({
+    config: baseConfig({
+      train: { reg_consistency_loss: true, reg_consistency_loss_type: 'mse', reg_consistency_tolerance: 0.1 },
+      dataset: { is_reg: true },
+    }),
+    arch,
+  });
+  assert.ok(issues.some(item => item.id === 'train.reg_consistency.tolerance.unused'));
+});
+
+test('weight noise with a zero sigma warns', () => {
+  const issues = auditJobConfig({
+    config: baseConfig({ train: { weight_noise: { enabled: true, sigma: 0 } } }),
+    arch,
+  });
+  assert.ok(issues.some(item => item.id === 'train.weight_noise.sigma.zero'));
+});
+
+test('unknown weight noise mode is an error', () => {
+  const issues = auditJobConfig({
+    config: baseConfig({ train: { weight_noise: { enabled: true, mode: 'scaled' } } }),
+    arch,
+  });
+  const issue = issues.find(item => item.id === 'train.weight_noise.mode.invalid');
+  assert.ok(issue);
+  assert.equal(issue?.severity, 'error');
+});
+
 test('countIssues groups by severity', () => {
   const counts = countIssues([
     { id: 'a', path: '', severity: 'error', section: '', target: '', title: '', message: '' },

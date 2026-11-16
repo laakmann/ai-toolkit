@@ -55,6 +55,15 @@ const RANGE_IGNORING_TYPES = new Set(['one_step', 'two_step', 'four_step', 'eigh
  */
 const LATENT_PERCEPTUAL_UNSUPPORTED_ARCHS = new Set(['ideogram4']);
 
+/** Keep in sync with toolkit/train_tools.py compute_reg_consistency_loss. */
+const REG_CONSISTENCY_LOSS_TYPES = new Set([
+  'mse',
+  'smooth_l1',
+  'mse_deadzone',
+  'smooth_l1_deadzone',
+  'cosine',
+]);
+
 interface AuxLossRule {
   key: string;
   label: string;
@@ -882,6 +891,117 @@ export function auditJobConfig({ config, arch }: AuditContext): AuditIssue[] {
       title: 'Loss split is unused',
       message: 'train.loss_split only has an effect when a depth consistency loss weight is active.',
     });
+  }
+
+  const guard = train?.bad_state_guard;
+  if (guard?.enabled === true) {
+    if (!hasValue(guard, 'path')) {
+      add({
+        id: 'train.bad_state_guard.path.missing',
+        path: 'train.bad_state_guard.path',
+        severity: 'error',
+        section: 'Auxiliary Losses',
+        target: 'aux',
+        title: 'Bad state guard has no image folder',
+        message:
+          'bad_state_guard.path must point at a folder of bad-state images. ' +
+          'Training fails when the guard first runs with no path.',
+      });
+    }
+    const guardProbability = asNumber(guard.probability);
+    if (guardProbability !== null && guardProbability <= 0) {
+      add({
+        id: 'train.bad_state_guard.probability.zero',
+        path: 'train.bad_state_guard.probability',
+        severity: 'warning',
+        section: 'Auxiliary Losses',
+        target: 'aux',
+        title: 'Bad state guard never applies',
+        message: 'probability is 0, so the guard is skipped on every step.',
+      });
+    }
+    if ((guard.mode || 'standard') === 'adaptive_repel') {
+      const warmup = asNumber(guard.warmup_steps) ?? 0;
+      const steps = asNumber(train?.steps) ?? 0;
+      if (steps > 0 && warmup >= steps) {
+        add({
+          id: 'train.bad_state_guard.warmup.too_long',
+          path: 'train.bad_state_guard.warmup_steps',
+          severity: 'warning',
+          section: 'Auxiliary Losses',
+          target: 'aux',
+          title: 'Adaptive repel never activates',
+          message: `warmup_steps (${warmup}) is not below steps (${steps}), so the repel term never starts.`,
+        });
+      }
+    }
+  }
+
+  if (train?.reg_consistency_loss === true) {
+    if (!datasets.some(dataset => dataset.is_reg === true)) {
+      add({
+        id: 'train.reg_consistency.no_reg_dataset',
+        path: 'train.reg_consistency_loss',
+        severity: 'warning',
+        section: 'Auxiliary Losses',
+        target: 'aux',
+        title: 'Regularization consistency has no reg dataset',
+        message:
+          'This loss only runs on items from a dataset marked as regularization. Add one or turn the loss off.',
+      });
+    }
+    const regLossType = String(train.reg_consistency_loss_type || 'mse').toLowerCase();
+    if (!REG_CONSISTENCY_LOSS_TYPES.has(regLossType)) {
+      add({
+        id: 'train.reg_consistency.loss_type.invalid',
+        path: 'train.reg_consistency_loss_type',
+        severity: 'error',
+        section: 'Auxiliary Losses',
+        target: 'aux',
+        title: 'Unknown reg consistency criterion',
+        message: `"${regLossType}" is not a supported reg consistency loss type.`,
+      });
+    }
+    const regTolerance = asNumber(train.reg_consistency_tolerance) ?? 0;
+    if (regTolerance > 0 && !regLossType.endsWith('_deadzone')) {
+      add({
+        id: 'train.reg_consistency.tolerance.unused',
+        path: 'train.reg_consistency_tolerance',
+        severity: 'warning',
+        section: 'Auxiliary Losses',
+        target: 'aux',
+        title: 'Reg consistency dead zone is unused',
+        message: 'reg_consistency_tolerance only applies to the "_deadzone" criteria.',
+      });
+    }
+  }
+
+  const weightNoise = train?.weight_noise;
+  if (weightNoise?.enabled === true) {
+    const sigma = asNumber(weightNoise.sigma);
+    if (sigma !== null && sigma <= 0) {
+      add({
+        id: 'train.weight_noise.sigma.zero',
+        path: 'train.weight_noise.sigma',
+        severity: 'warning',
+        section: 'Auxiliary Losses',
+        target: 'aux',
+        title: 'LoRA weight noise has no effect',
+        message: 'sigma is 0, so no noise is injected after the optimizer step.',
+      });
+    }
+    const weightNoiseMode = String(weightNoise.mode || 'relative').toLowerCase();
+    if (!['relative', 'absolute'].includes(weightNoiseMode)) {
+      add({
+        id: 'train.weight_noise.mode.invalid',
+        path: 'train.weight_noise.mode',
+        severity: 'error',
+        section: 'Auxiliary Losses',
+        target: 'aux',
+        title: 'Unknown weight noise mode',
+        message: `"${weightNoiseMode}" is not a supported weight noise mode. Use relative or absolute.`,
+      });
+    }
   }
 
   // ---------------------------------------------------------
