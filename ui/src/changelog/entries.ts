@@ -4,6 +4,22 @@ export const CHANGELOG_REPO_URL = 'https://github.com/laakmann/ai-toolkit';
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    id: 'loss-type-options',
+    title: 'Pseudo-Huber and band-weighted loss types',
+    summary:
+      'The Loss Type dropdown now lists every loss the trainer implements. Pseudo-Huber behaves like MSE for small errors and MAE for large ones, and band-weighted loss down-weights frequency bands the noise has buried at the current timestep.',
+    bullets: [
+      'Previously `pseudo_huber` and `band` could only be set by editing the job YAML.',
+      'Each option now has a short explanation behind the Loss Type help icon.',
+    ],
+    date: '2026-11-15',
+    kind: 'feature',
+    area: 'ui',
+    commits: ['ae2afe07'],
+    where: [{ label: 'New Job → Training → Loss Type', href: '/jobs/new' }],
+    configKeys: ['train.loss_type'],
+  },
+  {
     id: 'augmentation-restoration-loss',
     title: 'Augmentation restoration loss',
     summary:
@@ -169,8 +185,8 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
     area: 'training',
     commits: ['2317bde7', '4c98ccf5', '6ef37ad8', '7e180dc9', 'cae1c2e9'],
     where: [
-      { label: 'New Job → Show Advanced → train.bad_state_guard', href: '/jobs/new' },
       { label: 'README → Bad State Guard Preset (Ideogram 4)' },
+      { label: 'Job config YAML → train.bad_state_guard (no form controls yet)' },
     ],
     configKeys: [
       'train.bad_state_guard.mode',
@@ -194,7 +210,7 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
     kind: 'feature',
     area: 'losses',
     commits: ['6543ef62', '5d664bf2'],
-    where: [{ label: 'New Job → Show Advanced → train.reg_consistency_*', href: '/jobs/new' }],
+    where: [{ label: 'Job config YAML → train.reg_consistency_* (no form controls yet)' }],
     configKeys: [
       'train.reg_consistency_loss',
       'train.reg_consistency_multiplier',

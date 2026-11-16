@@ -5,12 +5,16 @@ import type { ChangelogCommit, ChangelogRange } from './types';
 export const CHANGELOG_BASE: ChangelogRange = {
   baseCommit: "4a7f28532ed6fe81d9f8c00718878bb3b8739015",
   baseVersion: "0.13.42",
-  headCommit: "d0c3bc8ed15bab615482304812d41b356a316a1f",
+  headCommit: "ae2afe07b7da0773d94d8e23ba620095bf1bc7b4",
   branch: "test",
   generatedAt: "2026-11-15",
 };
 
 export const CHANGELOG_COMMITS: ChangelogCommit[] = [
+  { hash: "ae2afe07b7da0773d94d8e23ba620095bf1bc7b4", shortHash: "ae2afe07", date: "2026-11-15", type: "feat", scope: "ui", subject: "expose pseudo-huber and band-weighted loss types" },
+  { hash: "6a52bdb188e3b02a79ae77e4356c0507463e0651", shortHash: "6a52bdb1", date: "2026-11-15", type: "docs", scope: null, subject: "add AGENTS.md with changelog reminder" },
+  { hash: "cfe213e15f793cb4e48180a6219ac9e2f408ded9", shortHash: "cfe213e1", date: "2026-11-15", type: "feat", scope: "changelog", subject: "add changelog page and sidebar link" },
+  { hash: "21298174f6b93522f3ebe66b684110df41ff14ae", shortHash: "21298174", date: "2026-11-15", type: "feat", scope: "changelog", subject: "add fork changelog data and generator" },
   { hash: "d0c3bc8ed15bab615482304812d41b356a316a1f", shortHash: "d0c3bc8e", date: "2026-11-15", type: "feat", scope: "training", subject: "cache augmentation restoration targets" },
   { hash: "c46f0cfe38ce2bef4f13badbbde9d6ad2343564c", shortHash: "c46f0cfe", date: "2026-11-15", type: "feat", scope: "training", subject: "add augmentation restoration loss" },
   { hash: "cd3146647c3dae816197a29aa66dc301d2644c6a", shortHash: "cd314664", date: "2026-11-15", type: "chore", scope: null, subject: "sync local work 2026-11-15 14:00" },
