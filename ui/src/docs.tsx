@@ -462,6 +462,28 @@ const docs: { [key: string]: ConfigDoc } = {
     title: 'Guidance Loss Target',
     description: <>For contrastive guidance loss, this is the target CGF to amplify predictions to.</>,
   },
+  'train.loss_type': {
+    title: 'Loss Type',
+    description: (
+      <>
+        How the prediction is compared with the target.
+        <br />
+        <br />
+        <strong>Mean Squared Error</strong> is the default and the most predictable choice.{' '}
+        <strong>Mean Absolute Error</strong> is less sensitive to outliers, at the cost of a flatter gradient around
+        zero. <strong>Pseudo-Huber</strong> behaves like MSE for small errors and like MAE for large ones, which keeps a
+        few badly-fit samples from dominating the step. <strong>Wavelet</strong> computes the loss in the wavelet domain
+        so structure and frequency content are weighted separately. <strong>Band-Weighted</strong> is MSE on a
+        frequency-filtered residual that down-weights the bands the noise has buried at the current timestep, and
+        behaves like plain MSE as t approaches zero. <strong>Stepped Recovery</strong> steps the sample forward on the
+        scheduler and reconstructs the original image, which smooths the loss at high noise levels.
+        <br />
+        <br />
+        Wavelet, band-weighted, and stepped recovery need the model to expose a scheduler, so they are intended for
+        image and video diffusion models. If in doubt, leave this on Mean Squared Error.
+      </>
+    ),
+  },
   'train.augmentation_restoration_loss_weight': {
     title: 'Augmentation Restoration Loss',
     description: (

@@ -815,12 +815,15 @@ export default function SimpleJob({
                   <SelectInput
                     label="Loss Type"
                     className="pt-2"
+                    docKey="train.loss_type"
                     value={jobConfig.config.process[0].train.loss_type}
                     onChange={value => setJobConfig(value, 'config.process[0].train.loss_type')}
                     options={[
                       { value: 'mse', label: 'Mean Squared Error' },
                       { value: 'mae', label: 'Mean Absolute Error' },
+                      { value: 'pseudo_huber', label: 'Pseudo-Huber' },
                       { value: 'wavelet', label: 'Wavelet' },
+                      { value: 'band', label: 'Band-Weighted' },
                       { value: 'stepped', label: 'Stepped Recovery' },
                     ]}
                   />
