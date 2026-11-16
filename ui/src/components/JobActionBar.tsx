@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Eye, Trash2, Pen, Play, Pause, Cog, X, Copy, Save, OctagonX, Image } from 'lucide-react';
 import { LuLoader } from 'react-icons/lu';
 import { Button } from '@headlessui/react';
-import { openConfirm } from '@/components/ConfirmModal';
+import { openAlert, openConfirm } from '@/components/ConfirmModal';
 import { Job } from '@prisma/client';
 import {
   startJob,
@@ -32,6 +32,16 @@ interface JobActionBarProps {
 }
 
 type PendingAction = 'start' | 'remove' | 'stop' | 'delete' | 'save' | 'sample' | 'markStopped';
+
+const ACTION_LABELS: Record<PendingAction, string> = {
+  start: 'start the job',
+  remove: 'remove the job from the queue',
+  stop: 'stop the job',
+  delete: 'delete the job',
+  save: 'request a save',
+  sample: 'request a sample',
+  markStopped: 'mark the job stopped',
+};
 
 // If the job never reports a state change (e.g. the request silently failed
 // server-side), unlock the bar after this long so it can't stay stuck.
@@ -85,13 +95,19 @@ export default function JobActionBar({
     try {
       await fn();
       if (!waitForJobUpdate) clearPending();
-    } catch (e) {
+    } catch (e: any) {
       console.error(`Error running job action "${action}":`, e);
+      const message = e?.response?.data?.error || e?.message || String(e);
+      openAlert(`Could not ${ACTION_LABELS[action]}`, message, 'danger');
       clearPending();
     }
   };
 
   const isBusy = pending !== null;
+  const saveQueued = job.save_now === true;
+  const sampleQueued = job.sample_now === true;
+  const saveDisabled = isBusy || saveQueued;
+  const sampleDisabled = isBusy || sampleQueued;
   const iconSizeClass = 'w-5 h-5 sm:w-6 sm:h-6';
   const actionButtonClass = 'ml-1 sm:ml-2 opacity-100 disabled:opacity-40 disabled:cursor-not-allowed';
   const menuItemClass = 'px-4 py-1 rounded flex items-center gap-2';
@@ -235,11 +251,12 @@ export default function JobActionBar({
             </MenuItem>
           )}
           {job.job_type === 'train' && canStop && (
-            <MenuItem disabled={isBusy}>
+            <MenuItem disabled={saveDisabled}>
               <div
-                className={isBusy ? menuItemDisabledClass : menuItemEnabledClass}
+                className={saveDisabled ? menuItemDisabledClass : menuItemEnabledClass}
+                title={saveQueued ? 'The trainer will save at the end of the current step' : undefined}
                 onClick={() => {
-                  if (isBusy) return;
+                  if (saveDisabled) return;
                   // does not change job state, so release as soon as the request resolves
                   runAction(
                     'save',
@@ -252,16 +269,17 @@ export default function JobActionBar({
                 }}
               >
                 {pending === 'save' ? menuSpinner : <Save className="w-4 h-4" />}
-                Save Next Step
+                {saveQueued ? 'Save requested — waiting for step' : 'Save Next Step'}
               </div>
             </MenuItem>
           )}
           {job.job_type === 'train' && canStop && (
-            <MenuItem disabled={isBusy}>
+            <MenuItem disabled={sampleDisabled}>
               <div
-                className={isBusy ? menuItemDisabledClass : menuItemEnabledClass}
+                className={sampleDisabled ? menuItemDisabledClass : menuItemEnabledClass}
+                title={sampleQueued ? 'The trainer will sample at the end of the current step' : undefined}
                 onClick={() => {
-                  if (isBusy) return;
+                  if (sampleDisabled) return;
                   // does not change job state, so release as soon as the request resolves
                   runAction(
                     'sample',
@@ -274,7 +292,7 @@ export default function JobActionBar({
                 }}
               >
                 {pending === 'sample' ? menuSpinner : <Image className="w-4 h-4" />}
-                Sample Next Step
+                {sampleQueued ? 'Sample requested — waiting for step' : 'Sample Next Step'}
               </div>
             </MenuItem>
           )}

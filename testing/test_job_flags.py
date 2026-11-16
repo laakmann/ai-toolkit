@@ -18,6 +18,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from extensions_built_in.sd_trainer.DiffusionTrainer import DiffusionTrainer
 from extensions_built_in.sd_trainer.UITrainer import UITrainer
+from jobs.BaseJob import normalize_ui_process_type
 
 JOB_ID = 'job-1'
 
@@ -63,6 +64,23 @@ def make_trainer(db_path):
     trainer.job_id = JOB_ID
     trainer.is_ui_trainer = True
     trainer._missing_db_columns = set()
+    return trainer
+
+
+def make_trainer_for_saving(db_path):
+    trainer = make_trainer(db_path)
+    trainer.accelerator = SimpleNamespace(is_main_process=True)
+    trainer.step_num = 12
+    trainer.progress_bar = None
+    trainer.optimizer = SimpleNamespace(zero_grad=lambda: None)
+    trainer.ensure_params_requires_grad = lambda: None
+    trainer.saved_steps = []
+    trainer.save = lambda step: trainer.saved_steps.append(step)
+
+    def update_db_key(key, value):
+        set_flag(db_path, key, value)
+
+    trainer.update_db_key = update_db_key
     return trainer
 
 
@@ -163,6 +181,63 @@ def test_forced_sample_ignored_without_ui_job():
     print('  PASS test_forced_sample_ignored_without_ui_job')
 
 
+def test_forced_save_runs_and_clears_flag():
+    db_path = make_db()
+    trainer = make_trainer_for_saving(db_path)
+    set_flag(db_path, 'save_now', True)
+    trainer.maybe_save()
+    assert trainer.saved_steps == [12], trainer.saved_steps
+    assert get_flag(db_path, 'save_now') == 0, 'flag should be cleared after the save'
+    os.unlink(db_path)
+    print('  PASS test_forced_save_runs_and_clears_flag')
+
+
+def test_failed_save_keeps_the_request():
+    db_path = make_db()
+    trainer = make_trainer_for_saving(db_path)
+    set_flag(db_path, 'save_now', True)
+
+    def boom(step):
+        raise RuntimeError('disk full')
+
+    trainer.save = boom
+    try:
+        trainer.maybe_save()
+        raise AssertionError('save failure should propagate')
+    except RuntimeError:
+        pass
+    assert get_flag(db_path, 'save_now') == 1, 'a failed save must not consume the request'
+    os.unlink(db_path)
+    print('  PASS test_failed_save_keeps_the_request')
+
+
+def test_end_step_hook_calls_flag_hooks():
+    trainer = object.__new__(DiffusionTrainer)
+    trainer.is_ui_trainer = True
+    calls = []
+    trainer.update_step = lambda: calls.append('step')
+    trainer.maybe_stop = lambda: calls.append('stop')
+    trainer.maybe_save = lambda: calls.append('save')
+    trainer.maybe_sample = lambda: calls.append('sample')
+    DiffusionTrainer.end_step_hook(trainer)
+    assert calls == ['step', 'stop', 'save', 'sample'], calls
+    print('  PASS test_end_step_hook_calls_flag_hooks')
+
+
+def test_ui_legacy_process_types_are_normalized():
+    for legacy in ('ui_trainer', 'sd_trainer'):
+        assert normalize_ui_process_type(legacy, True) == 'diffusion_trainer'
+    assert normalize_ui_process_type('diffusion_trainer', True) == 'diffusion_trainer'
+    print('  PASS test_ui_legacy_process_types_are_normalized')
+
+
+def test_cli_process_types_are_left_alone():
+    # A CLI run has no AITK_JOB_ID, so the UI plumbing is inert; keep its type.
+    for process_type in ('ui_trainer', 'sd_trainer', 'diffusion_trainer'):
+        assert normalize_ui_process_type(process_type, False) == process_type
+    print('  PASS test_cli_process_types_are_left_alone')
+
+
 def test_legacy_ui_trainer_inherits_flag_support():
     assert issubclass(UITrainer, DiffusionTrainer)
     for method in ('should_sample', 'maybe_sample', 'should_save', 'maybe_save'):
@@ -179,6 +254,11 @@ def main():
         test_forced_sample_runs_and_clears_flag,
         test_forced_sample_without_prompts_clears_flag,
         test_forced_sample_ignored_without_ui_job,
+        test_forced_save_runs_and_clears_flag,
+        test_failed_save_keeps_the_request,
+        test_end_step_hook_calls_flag_hooks,
+        test_ui_legacy_process_types_are_normalized,
+        test_cli_process_types_are_left_alone,
         test_legacy_ui_trainer_inherits_flag_support,
     ]
     for test in tests:

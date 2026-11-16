@@ -15,6 +15,8 @@ export interface ConfirmState {
   confirmText?: string;
   type?: 'danger' | 'warning' | 'info';
   inputTitle?: string;
+  /** Render a single OK button (used for alerts, not confirmations). */
+  hideCancel?: boolean;
   onConfirm?: (value?: string) => void | Promise<void>;
   onCancel?: () => void;
 }
@@ -23,6 +25,15 @@ export const confirmstate = createGlobalState<ConfirmState | null>(null);
 
 export const openConfirm = (confirmProps: ConfirmState) => {
   confirmstate.set(confirmProps);
+};
+
+/** Show a one-button message dialog for an error or notice. */
+export const openAlert = (
+  title: string,
+  message?: string,
+  type: 'danger' | 'warning' | 'info' = 'danger',
+) => {
+  confirmstate.set({ title, message, type, confirmText: 'OK', hideCancel: true });
 };
 
 export default function ConfirmModal() {
@@ -180,18 +191,21 @@ export default function ConfirmModal() {
               <button
                 type="button"
                 onClick={onConfirm}
+                data-autofocus={confirm?.hideCancel ? true : undefined}
                 className={`inline-flex w-full justify-center rounded-md ${getButtonBgColor()} px-3 py-2 text-sm font-semibold text-white shadow-xs sm:ml-3 sm:w-auto`}
               >
                 {confirm?.confirmText || 'Confirm'}
               </button>
-              <button
-                type="button"
-                data-autofocus
-                onClick={onCancel}
-                className="mt-3 inline-flex w-full justify-center rounded-md bg-gray-800 px-3 py-2 text-sm font-semibold text-gray-200 hover:bg-gray-800 sm:mt-0 sm:w-auto ring-0"
-              >
-                Cancel
-              </button>
+              {!confirm?.hideCancel && (
+                <button
+                  type="button"
+                  data-autofocus
+                  onClick={onCancel}
+                  className="mt-3 inline-flex w-full justify-center rounded-md bg-gray-800 px-3 py-2 text-sm font-semibold text-gray-200 hover:bg-gray-800 sm:mt-0 sm:w-auto ring-0"
+                >
+                  Cancel
+                </button>
+              )}
             </div>
           </DialogPanel>
         </div>

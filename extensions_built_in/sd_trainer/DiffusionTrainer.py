@@ -20,15 +20,33 @@ class DiffusionTrainer(SDTrainer):
         self.sqlite_db_path = self.config.get("sqlite_db_path", "./aitk_db.db")
         self.job_id = os.environ.get("AITK_JOB_ID", None)
         self.job_id = self.job_id.strip() if self.job_id is not None else None
-        self.is_ui_trainer = True
-        if not os.path.exists(self.sqlite_db_path):
-            self.is_ui_trainer = False
-        else:
+        db_exists = os.path.exists(self.sqlite_db_path)
+        if db_exists:
             print(f"Using SQLite database at {self.sqlite_db_path}")
         if self.job_id is None:
-            self.is_ui_trainer = False
+            print('Job ID: "None"')
         else:
             print(f"Job ID: \"{self.job_id}\"")
+        self.is_ui_trainer = db_exists and self.job_id is not None
+        # One explicit line so a log can distinguish "worked" from "the
+        # trainer is not in UI mode and ignored the request".
+        if self.is_ui_trainer:
+            print(
+                f"[AITK] Job flags: enabled (job {self.job_id}, "
+                f"db {os.path.abspath(self.sqlite_db_path)})"
+            )
+        else:
+            reasons = []
+            if not db_exists:
+                reasons.append(
+                    f"database not found at {os.path.abspath(self.sqlite_db_path)}"
+                )
+            if self.job_id is None:
+                reasons.append("AITK_JOB_ID is not set")
+            print(
+                f"[AITK] Job flags: disabled ({'; '.join(reasons)}); "
+                "Save/Sample Next Step will be ignored."
+            )
         # Optional Job columns we already found missing in the database. A
         # database created by an older version won't have newer columns until
         # `npm run update_db` migrates it; that must not abort a long run.
@@ -237,17 +255,21 @@ class DiffusionTrainer(SDTrainer):
         if not self.is_ui_trainer:
             return
         if self.should_save():
-            self.update_db_key("save_now", 0)
             if self.progress_bar is not None:
                 self.progress_bar.pause()
-            print_acc(f"\nSaving at step {self.step_num}")
-            # clear any grads
-            self.optimizer.zero_grad()
-            self.save(self.step_num)
-            self.ensure_params_requires_grad()
-            flush()
-            if self.progress_bar is not None:
-                self.progress_bar.unpause()
+            try:
+                print_acc(f"\nSaving at step {self.step_num}")
+                # clear any grads
+                self.optimizer.zero_grad()
+                self.save(self.step_num)
+                self.ensure_params_requires_grad()
+                flush()
+                # Clear only after the file is on disk. If save() raises, the
+                # request survives so a resumed job still honours it.
+                self.update_db_key("save_now", 0)
+            finally:
+                if self.progress_bar is not None:
+                    self.progress_bar.unpause()
 
     def should_sample(self):
         return self._read_job_flag("sample_now")
@@ -256,12 +278,12 @@ class DiffusionTrainer(SDTrainer):
         if not self.is_ui_trainer:
             return
         if self.should_sample():
-            self.update_db_key("sample_now", 0)
             sample_config = getattr(self, "sample_config", None)
             if not getattr(sample_config, "prompts", None):
                 # "Sample Next Step" does not go through the scheduled-sampling
                 # path, so an empty prompt list would otherwise look like the
                 # request was ignored.
+                self.update_db_key("sample_now", 0)
                 print_acc(
                     "\nSample requested, but this job has no sample prompts. "
                     "Add a prompt under Samples to generate preview images."
@@ -269,19 +291,24 @@ class DiffusionTrainer(SDTrainer):
                 return
             if self.progress_bar is not None:
                 self.progress_bar.pause()
-            print_acc(f"\nSampling at step {self.step_num} (requested)")
-            # clear any grads
-            self.optimizer.zero_grad()
-            if self.train_config.free_u:
-                self.sd.pipeline.disable_freeu()
-            self.sample(self.step_num)
-            if self.train_config.unload_text_encoder:
-                # make sure the text encoder is unloaded
-                self.sd.text_encoder_to('cpu')
-            self.ensure_params_requires_grad()
-            flush()
-            if self.progress_bar is not None:
-                self.progress_bar.unpause()
+            try:
+                print_acc(f"\nSampling at step {self.step_num} (requested)")
+                # clear any grads
+                self.optimizer.zero_grad()
+                if self.train_config.free_u:
+                    self.sd.pipeline.disable_freeu()
+                self.sample(self.step_num)
+                if self.train_config.unload_text_encoder:
+                    # make sure the text encoder is unloaded
+                    self.sd.text_encoder_to('cpu')
+                self.ensure_params_requires_grad()
+                flush()
+                # Clear only after sampling finished, so a failure does not
+                # silently consume the request.
+                self.update_db_key("sample_now", 0)
+            finally:
+                if self.progress_bar is not None:
+                    self.progress_bar.unpause()
 
     async def _update_key(self, key, value):
         if not self.accelerator.is_main_process:
