@@ -4,6 +4,23 @@ export const CHANGELOG_REPO_URL = 'https://github.com/laakmann/ai-toolkit';
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    id: 'global-timestep-types',
+    title: 'Full timestep schedule list in the global form',
+    summary:
+      'The Training Timestep Type dropdown only offered sigmoid, linear, shift, and weighted, even though the trainer also supports the fixed-step schedules, next_sample, lognorm_blend, and the arch-named shift aliases. It now offers the same list as the per-dataset override.',
+    bullets: [
+      'One step, Two step, Four step, and Eight step train on a fixed set of synthetic timesteps; Next sample trains from the tail of the schedule.',
+      'Lognorm blend and weighted need flow matching; the audit warns when the noise scheduler is not flowmatch.',
+      'Flux shift and Lumina2 shift now display for imported jobs instead of leaving the select empty.',
+    ],
+    date: '2026-11-15',
+    kind: 'improvement',
+    area: 'ui',
+    commits: ['3d85aa62'],
+    where: [{ label: 'New Job → Training → Timestep Type', href: '/jobs/new' }],
+    configKeys: ['train.timestep_type', 'datasets[].timestep_type'],
+  },
+  {
     id: 'save-sample-next-step-legacy',
     title: 'Save and Sample Next Step fixed for older jobs',
     summary:
