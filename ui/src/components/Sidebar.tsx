@@ -123,7 +123,14 @@ const Sidebar = ({ appVersion }: { appVersion?: string }) => {
           <ThemeToggle />
         </div>
       </div>
-      <div className="text-center text-[10px] text-gray-400 py-1 bg-gray-800">Ostris AI-Toolkit v{version}</div>
+      <Link
+        href="/changelog"
+        title="View changes in this build"
+        className="block text-center text-[10px] text-gray-400 py-1 bg-gray-800 hover:text-gray-200"
+      >
+        Ostris AI-Toolkit v{version}
+        <span className="ml-1 text-sky-400">&middot; What&apos;s new</span>
+      </Link>
     </>
   );
 
