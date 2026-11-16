@@ -217,6 +217,15 @@ const startAndWatchJob = (job: Job) => {
     // update the config dataset path
     const jobConfig = JSON.parse(job.job_config);
     jobConfig.config.process[0].sqlite_db_path = path.join(TOOLKIT_ROOT, 'aitk_db.db');
+
+    // Old saved jobs still name the retired trainer types. Both are strict
+    // predecessors of diffusion_trainer; launch them through it so job flags
+    // (stop, save_now, sample_now) and status updates keep working.
+    const legacyProcessType = jobConfig.config.process[0].type;
+    if (legacyProcessType === 'ui_trainer' || legacyProcessType === 'sd_trainer') {
+      console.log(`Job ${jobID} uses legacy process type "${legacyProcessType}"; launching as diffusion_trainer.`);
+      jobConfig.config.process[0].type = 'diffusion_trainer';
+    }
     if (job.job_type === 'inference') {
       // the engine publishes engine.json (endpoint + token) and writes its
       // outputs under the job folder, which the UI proxy/file routes know

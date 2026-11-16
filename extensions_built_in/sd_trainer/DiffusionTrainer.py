@@ -257,9 +257,19 @@ class DiffusionTrainer(SDTrainer):
             return
         if self.should_sample():
             self.update_db_key("sample_now", 0)
+            sample_config = getattr(self, "sample_config", None)
+            if not getattr(sample_config, "prompts", None):
+                # "Sample Next Step" does not go through the scheduled-sampling
+                # path, so an empty prompt list would otherwise look like the
+                # request was ignored.
+                print_acc(
+                    "\nSample requested, but this job has no sample prompts. "
+                    "Add a prompt under Samples to generate preview images."
+                )
+                return
             if self.progress_bar is not None:
                 self.progress_bar.pause()
-            print_acc(f"\nSampling at step {self.step_num}")
+            print_acc(f"\nSampling at step {self.step_num} (requested)")
             # clear any grads
             self.optimizer.zero_grad()
             if self.train_config.free_u:
