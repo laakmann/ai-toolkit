@@ -5,12 +5,14 @@ import type { ChangelogCommit, ChangelogRange } from './types';
 export const CHANGELOG_BASE: ChangelogRange = {
   baseCommit: "4a7f28532ed6fe81d9f8c00718878bb3b8739015",
   baseVersion: "0.13.42",
-  headCommit: "3d85aa62abff353d649e1ab51e728f27b4981226",
+  headCommit: "dcc68bff5db0b7f3a0cf9b9e198a0258b6fc3bec",
   branch: "test",
-  generatedAt: "2026-11-15",
+  generatedAt: "2026-11-16",
 };
 
 export const CHANGELOG_COMMITS: ChangelogCommit[] = [
+  { hash: "dcc68bff5db0b7f3a0cf9b9e198a0258b6fc3bec", shortHash: "dcc68bff", date: "2026-11-16", type: "fix", scope: "training", subject: "make Save/Sample Next Step visible and reliable" },
+  { hash: "f7a061b9796b95b319a1d0a151dea25160b50b12", shortHash: "f7a061b9", date: "2026-11-15", type: "chore", scope: "changelog", subject: "note global timestep type options" },
   { hash: "3d85aa62abff353d649e1ab51e728f27b4981226", shortHash: "3d85aa62", date: "2026-11-15", type: "feat", scope: "ui", subject: "offer the full timestep schedule list globally" },
   { hash: "a4c3a0862e5aa682601e4258f36cb5319cb91ef4", shortHash: "a4c3a086", date: "2026-11-15", type: "chore", scope: "changelog", subject: "note Save/Sample Next Step fix" },
   { hash: "2889c8ff58d9063c2dbea14b77a2e63b1b3d7c0f", shortHash: "2889c8ff", date: "2026-11-15", type: "fix", scope: "training", subject: "make Save/Sample Next Step work for legacy trainers" },

@@ -4,6 +4,27 @@ export const CHANGELOG_REPO_URL = 'https://github.com/laakmann/ai-toolkit';
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    id: 'save-sample-next-step-visible',
+    title: 'Save/Sample Next Step now reports when it is waiting',
+    summary:
+      'The gear-menu actions could look like they did nothing: the request completed in a fraction of a second, the menu closed, and the checkpoint only appeared at the end of the next step. The menu item now shows that a save or sample is requested until the trainer consumes it, and failures are shown instead of being logged to the browser console only.',
+    bullets: [
+      'Jobs imported with the legacy sd_trainer process type now get the job-flag plumbing in the trainer itself, not only through the launcher rewrite.',
+      'A request against a job that is not running is refused with an explanation instead of leaving a flag nothing will read.',
+      'The flag is cleared only after the save or sample succeeds, so a failure does not silently consume the request.',
+      'The job log starts with either "[AITK] Job flags: enabled (...)" or the exact reason flags are disabled.',
+      'A job that was already running when this was deployed still has the old trainer loaded; stop and resume it once to pick up the change.',
+    ],
+    date: '2026-11-16',
+    kind: 'fix',
+    area: 'reliability',
+    commits: ['dcc68bff'],
+    where: [
+      { label: 'Job → gear menu → Save Next Step / Sample Next Step', href: '/jobs' },
+      { label: 'Job → log (startup and saving lines)', href: '/jobs' },
+    ],
+  },
+  {
     id: 'global-timestep-types',
     title: 'Full timestep schedule list in the global form',
     summary:
