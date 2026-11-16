@@ -309,7 +309,7 @@ export default function AuxiliaryLossSettings({
             onChange={value => setTrain('augmentation_restoration_loss_max_t', value === null ? undefined : value)}
           />
         </div>
-        <div className="mt-2 flex flex-wrap items-center gap-2">
+        <div className="mt-2 flex flex-wrap items-center gap-3">
           <button
             type="button"
             disabled={disabled}
@@ -322,13 +322,20 @@ export default function AuxiliaryLossSettings({
           >
             Use recommended (0.2 / 0.0 / 0.5)
           </button>
+          <Checkbox
+            label="Cache clean targets"
+            checked={train.cache_restoration_targets !== false}
+            disabled={disabled}
+            onChange={value => setTrain('cache_restoration_targets', value)}
+          />
         </div>
         <p className="mt-1 text-[11px] text-gray-500">
           Adds a bounded MSE between the x0 prediction and the unaugmented image. The main loss still targets the
           augmented image, so this term teaches the model to see through noise, blur, and compression instead of
           reproducing it. Requires dataset augmentations and only runs for flow-matching / x0 models. A per-dataset
           weight overrides the global value; zero disables it. Start at 0.1–0.5 and leave geometric transforms out so
-          the clean target stays aligned.
+          the clean target stays aligned. Clean targets are encoded once and cached in memory; datasets using random crop
+          or random scale fall back to encoding every step. Disable caching for very large datasets.
         </p>
       </FormGroup>
 

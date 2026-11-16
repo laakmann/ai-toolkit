@@ -123,6 +123,7 @@ class SDTrainer(BaseSDTrainProcess):
         self._latent_perceptual_unsupported_warned = False
         self._latent_perceptual_shape_warned = False
         self._augmentation_restoration_warned = False
+        self._restoration_latent_cache = {}
         self._video_perceptual_decoder = None
         self._dataset_series_key_by_id = {}
         self._dataset_sequence_by_series_key = {}
@@ -1077,6 +1078,119 @@ class SDTrainer(BaseSDTrainProcess):
         self.additional_logs['loss/latent_perceptual_applied'] = float(weighted_loss.detach().item())
         return weighted_loss
 
+    def _restoration_cache_key(self, file_item) -> tuple:
+        """Stable key for a file item's cached clean-target latent.
+
+        Mirrors the latent cache's preprocessing signature so a change in
+        resolution, crop, or flip cannot reuse a stale target.
+        """
+        info = file_item.get_latent_info_dict()
+        dataset_config = getattr(file_item, 'dataset_config', None)
+        dataset_key = (
+            getattr(dataset_config, 'resolution', None),
+            getattr(dataset_config, 'scale', None),
+            getattr(dataset_config, 'buckets', None),
+            getattr(dataset_config, 'random_crop', None),
+            getattr(dataset_config, 'random_scale', None),
+        )
+        return (
+            file_item.path,
+            'augmentation_restoration_v1',
+            dataset_key,
+            tuple(sorted(info.items())),
+        )
+
+    def _encode_clean_latents_cached(
+        self,
+        clean_tensor: torch.Tensor,
+        clean_mask: torch.Tensor,
+        batch: 'DataLoaderBatchDTO',
+        noise_pred: torch.Tensor,
+    ) -> torch.Tensor:
+        """Encode the clean target once per file item and reuse it.
+
+        The clean target is the pre-augmentation image, so it is stable across
+        training steps. Without this cache it would be re-encoded every step,
+        which wastes a VAE forward and lets VAE sampling make the target jitter.
+        Datasets using random_crop/random_scale fall back to per-step encoding
+        because their clean target changes on every load.
+        """
+        file_items = getattr(batch, 'file_items', None)
+        cache_enabled = bool(getattr(self.train_config, 'cache_restoration_targets', True))
+        cache = getattr(self, '_restoration_latent_cache', None)
+        if cache is None:
+            cache = {}
+            self._restoration_latent_cache = cache
+        if (
+            not cache_enabled
+            or file_items is None
+            or len(file_items) != clean_tensor.shape[0]
+            or any(
+                not hasattr(file_item, 'path')
+                or not hasattr(file_item, 'get_latent_info_dict')
+                for file_item in file_items
+            )
+        ):
+            with torch.no_grad():
+                return self.sd.encode_images(clean_tensor)
+
+        device = noise_pred.device
+        dtype = noise_pred.dtype
+        latents = [None] * len(file_items)
+        missing_indices = []
+        missing_keys = []
+        missing_tensors = []
+
+        for index, file_item in enumerate(file_items):
+            if float(clean_mask[index]) <= 0:
+                # No clean target for this padded slot; the loss weight is zero.
+                continue
+            dataset_config = getattr(file_item, 'dataset_config', None)
+            random_preprocessing = dataset_config is not None and (
+                getattr(dataset_config, 'random_crop', False)
+                or getattr(dataset_config, 'random_scale', False)
+            )
+            if random_preprocessing or getattr(file_item, 'augments', None):
+                # Random preprocessing changes the target every load.
+                missing_indices.append(index)
+                missing_keys.append(None)
+                missing_tensors.append(clean_tensor[index])
+                continue
+            key = self._restoration_cache_key(file_item)
+            cached = cache.get(key)
+            if cached is None:
+                missing_indices.append(index)
+                missing_keys.append(key)
+                missing_tensors.append(clean_tensor[index])
+            else:
+                latents[index] = cached
+
+        if len(missing_indices) > 0:
+            missing_batch = torch.stack(missing_tensors, dim=0)
+            with torch.no_grad():
+                encoded = self.sd.encode_images(missing_batch)
+            if not torch.is_tensor(encoded):
+                # The caller warns once for non-tensor encoders.
+                return encoded
+            encoded = encoded.to(device=device, dtype=dtype).detach()
+            for offset, index in enumerate(missing_indices):
+                latent = encoded[offset].to('cpu')
+                latents[index] = latent
+                key = missing_keys[offset]
+                if key is not None:
+                    cache[key] = latent
+
+        base = next((latent for latent in latents if latent is not None), None)
+        if base is None:
+            return None
+        for index, latent in enumerate(latents):
+            if latent is None:
+                latents[index] = torch.zeros_like(base)
+        return torch.stack(
+            [latent.to(device=device, dtype=dtype) for latent in latents],
+            dim=0,
+        )
+
     def _compute_augmentation_restoration_loss(
         self,
         noise_pred: torch.Tensor,
@@ -1158,8 +1272,9 @@ class SDTrainer(BaseSDTrainProcess):
                 x0_pred = (noisy_latents - sqrt_one_minus_alpha_bar * noise_pred) / sqrt_alpha_bar.clamp(min=1e-8)
 
         try:
-            with torch.no_grad():
-                clean_latents = self.sd.encode_images(clean_tensor)
+            clean_latents = self._encode_clean_latents_cached(
+                clean_tensor, clean_mask, batch, noise_pred
+            )
         except Exception as exc:
             # This is an optional auxiliary loss, so a model-specific VAE
             # failure must not abort the main training step.

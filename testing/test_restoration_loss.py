@@ -85,16 +85,23 @@ def _make_trainer(*, global_weight=0.2, min_t=0.0, max_t=0.5):
             augmentation_restoration_loss_weight=global_weight,
             augmentation_restoration_loss_min_t=min_t,
             augmentation_restoration_loss_max_t=max_t,
+            cache_restoration_targets=True,
         ),
         device_torch=torch.device('cpu'),
         sd=sd,
         additional_logs={},
         _augmentation_restoration_warned=False,
+        _restoration_latent_cache={},
     )
+    # Bind the helper methods that the loss calls on `self`.
+    trainer._encode_clean_latents_cached = lambda *args, **kwargs: SDTrainer._encode_clean_latents_cached(
+        trainer, *args, **kwargs
+    )
+    trainer._restoration_cache_key = lambda file_item: SDTrainer._restoration_cache_key(trainer, file_item)
     return SDTrainer._compute_augmentation_restoration_loss, trainer, sd
 
 
-def _make_batch(clean, *, weights, min_ts=None, max_ts=None, mask=None):
+def _make_batch(clean, *, weights, min_ts=None, max_ts=None, mask=None, file_items=None):
     count = clean.shape[0]
     return SimpleNamespace(
         unaugmented_tensor=clean,
@@ -102,7 +109,40 @@ def _make_batch(clean, *, weights, min_ts=None, max_ts=None, mask=None):
         augmentation_restoration_loss_weight_list=weights,
         augmentation_restoration_loss_min_t_list=min_ts if min_ts is not None else [None] * count,
         augmentation_restoration_loss_max_t_list=max_ts if max_ts is not None else [None] * count,
+        file_items=file_items,
     )
+
+
+def _make_file_item(path, *, random_crop=False, random_scale=False):
+    config = SimpleNamespace(random_crop=random_crop, random_scale=random_scale)
+    info = {
+        'filename': os.path.basename(path),
+        'scale_to_width': 64,
+        'scale_to_height': 64,
+        'crop_x': 0,
+        'crop_y': 0,
+        'crop_width': 64,
+        'crop_height': 64,
+        'latent_space_version': 1,
+        'latent_version': 1,
+    }
+    return SimpleNamespace(
+        path=path,
+        dataset_config=config,
+        get_latent_info_dict=lambda: dict(info),
+    )
+
+
+class _CountingEncode:
+    def __init__(self, fn):
+        self.fn = fn
+        self.calls = 0
+        self.batch_sizes = []
+
+    def __call__(self, tensor):
+        self.calls += 1
+        self.batch_sizes.append(tensor.shape[0])
+        return self.fn(tensor)
 
 
 def test_flow_matching_x0_conversion():
@@ -248,6 +288,113 @@ def test_ddpm_v_prediction_x0_conversion():
     print("  PASS test_ddpm_v_prediction_x0_conversion")
 
 
+def test_clean_target_latent_is_cached():
+    method, trainer, sd = _make_trainer()
+    counter = _CountingEncode(sd.encode_images)
+    sd.encode_images = counter
+    noisy = torch.ones(1, 4, 2, 2)
+    noise_pred = torch.ones(1, 4, 2, 2)
+    clean = torch.zeros(1, 4, 2, 2)
+    batch = _make_batch(clean, weights=[None], file_items=[_make_file_item('/tmp/char_a.png')])
+
+    first = method(trainer, noise_pred, noisy, torch.tensor([250.0]), batch)
+    calls_after_first = counter.calls
+    second = method(trainer, noise_pred, noisy, torch.tensor([250.0]), batch)
+
+    assert calls_after_first == 1, counter.calls
+    assert counter.calls == 1, counter.calls
+    assert torch.allclose(first, second), (first, second)
+    print("  PASS test_clean_target_latent_is_cached")
+
+
+def test_cache_disabled_reencodes_every_step():
+    method, trainer, sd = _make_trainer()
+    trainer.train_config.cache_restoration_targets = False
+    counter = _CountingEncode(sd.encode_images)
+    sd.encode_images = counter
+    noisy = torch.ones(1, 4, 2, 2)
+    noise_pred = torch.ones(1, 4, 2, 2)
+    clean = torch.zeros(1, 4, 2, 2)
+    batch = _make_batch(clean, weights=[None], file_items=[_make_file_item('/tmp/char_a.png')])
+
+    method(trainer, noise_pred, noisy, torch.tensor([250.0]), batch)
+    method(trainer, noise_pred, noisy, torch.tensor([250.0]), batch)
+
+    assert counter.calls == 2, counter.calls
+    print("  PASS test_cache_disabled_reencodes_every_step")
+
+
+def test_random_crop_bypasses_cache():
+    method, trainer, sd = _make_trainer()
+    counter = _CountingEncode(sd.encode_images)
+    sd.encode_images = counter
+    noisy = torch.ones(1, 4, 2, 2)
+    noise_pred = torch.ones(1, 4, 2, 2)
+    clean = torch.zeros(1, 4, 2, 2)
+    batch = _make_batch(
+        clean,
+        weights=[None],
+        file_items=[_make_file_item('/tmp/char_a.png', random_crop=True)],
+    )
+
+    method(trainer, noise_pred, noisy, torch.tensor([250.0]), batch)
+    method(trainer, noise_pred, noisy, torch.tensor([250.0]), batch)
+
+    assert counter.calls == 2, counter.calls
+    print("  PASS test_random_crop_bypasses_cache")
+
+
+def test_cache_skips_masked_slots():
+    method, trainer, sd = _make_trainer()
+    counter = _CountingEncode(sd.encode_images)
+    sd.encode_images = counter
+    noisy = torch.ones(2, 4, 2, 2)
+    noise_pred = torch.ones(2, 4, 2, 2)
+    clean = torch.zeros(2, 4, 2, 2)
+    batch = _make_batch(
+        clean,
+        weights=[None, None],
+        mask=[0.0, 1.0],
+        file_items=[
+            _make_file_item('/tmp/char_a.png'),
+            _make_file_item('/tmp/char_b.png'),
+        ],
+    )
+
+    method(trainer, noise_pred, noisy, torch.tensor([250.0, 250.0]), batch)
+
+    # Only the unmasked item needs encoding.
+    assert counter.calls == 1, counter.calls
+    assert counter.batch_sizes == [1], counter.batch_sizes
+    print("  PASS test_cache_skips_masked_slots")
+
+
+def test_cache_key_includes_path_and_preprocessing():
+    method, trainer, sd = _make_trainer()
+    counter = _CountingEncode(sd.encode_images)
+    sd.encode_images = counter
+    noisy = torch.ones(2, 4, 2, 2)
+    noise_pred = torch.ones(2, 4, 2, 2)
+    clean = torch.zeros(2, 4, 2, 2)
+    batch = _make_batch(
+        clean,
+        weights=[None, None],
+        file_items=[
+            _make_file_item('/tmp/char_a.png'),
+            _make_file_item('/tmp/char_b.png'),
+        ],
+    )
+
+    method(trainer, noise_pred, noisy, torch.tensor([250.0, 250.0]), batch)
+    method(trainer, noise_pred, noisy, torch.tensor([250.0, 250.0]), batch)
+
+    # Two distinct items encoded once, then both served from cache.
+    assert counter.calls == 1, counter.calls
+    assert counter.batch_sizes == [2], counter.batch_sizes
+    assert len(trainer._restoration_latent_cache) == 2
+    print("  PASS test_cache_key_includes_path_and_preprocessing")
+
+
 if __name__ == "__main__":
     test_identical_is_zero()
     test_known_delta()
@@ -264,4 +411,9 @@ if __name__ == "__main__":
     test_x0_prediction_model_uses_prediction_directly()
     test_ddpm_epsilon_x0_conversion()
     test_ddpm_v_prediction_x0_conversion()
+    test_clean_target_latent_is_cached()
+    test_cache_disabled_reencodes_every_step()
+    test_random_crop_bypasses_cache()
+    test_cache_skips_masked_slots()
+    test_cache_key_includes_path_and_preprocessing()
     print("All restoration loss tests passed.")

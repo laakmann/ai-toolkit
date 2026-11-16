@@ -517,6 +517,12 @@ class TrainConfig:
             raise ValueError(
                 'train.augmentation_restoration_loss_min_t/max_t must satisfy 0 <= min_t <= max_t <= 1'
             )
+        # Cache the clean-target VAE encoding per image. The target is the
+        # pre-augmentation image, so it is stable across steps; re-encoding it
+        # every step is wasted work and adds VAE-sampling jitter. Datasets that
+        # use random_crop/random_scale fall back to per-step encoding because
+        # their clean target changes on every load.
+        self.cache_restoration_targets: bool = bool(kwargs.get('cache_restoration_targets', True))
         self.num_train_timesteps = kwargs.get('num_train_timesteps', 1000)
         # automatically adapte the vae scaling based on the image norm
         self.adaptive_scaling_factor = kwargs.get('adaptive_scaling_factor', False)

@@ -475,6 +475,18 @@ const docs: { [key: string]: ConfigDoc } = {
       </>
     ),
   },
+  'train.cache_restoration_targets': {
+    title: 'Cache Restoration Targets',
+    description: (
+      <>
+        Encodes each dataset&apos;s clean restoration target once and reuses the in-memory latent for every training
+        step, instead of running an extra VAE encode each step. This also removes the small step-to-step jitter from
+        VAE sampling, so the restoration signal is steadier. It is enabled by default. Datasets using random crop or
+        random scale fall back to per-step encoding because their clean target changes on every load; disable caching
+        there to avoid the extra warning. The cache is held in memory, so disable it for very large datasets.
+      </>
+    ),
+  },
   'datasets.augmentation_restoration_loss_weight': {
     title: 'Augmentation Restoration Weight (per dataset)',
     description: (

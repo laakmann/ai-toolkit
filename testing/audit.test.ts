@@ -323,6 +323,34 @@ test('augmentation restoration allows a per-dataset override without a global we
   assert.ok(!issues.some(issue => issue.id === 'dataset.0.augmentation_restoration.global_gate'));
 });
 
+test('augmentation restoration warns when caching meets random crop', () => {
+  const issues = auditJobConfig({
+    config: baseConfig({
+      train: { augmentation_restoration_loss_weight: 0.2 },
+      dataset: {
+        augmentations: [{ method: 'GaussianBlur', params: { p: 0.3 } }],
+        random_crop: true,
+      },
+    }),
+    arch,
+  });
+  assert.ok(issues.some(issue => issue.id === 'train.augmentation_restoration.cache_random_crop'));
+});
+
+test('augmentation restoration caching warning is off when caching is disabled', () => {
+  const issues = auditJobConfig({
+    config: baseConfig({
+      train: { augmentation_restoration_loss_weight: 0.2, cache_restoration_targets: false },
+      dataset: {
+        augmentations: [{ method: 'GaussianBlur', params: { p: 0.3 } }],
+        random_crop: true,
+      },
+    }),
+    arch,
+  });
+  assert.ok(!issues.some(issue => issue.id === 'train.augmentation_restoration.cache_random_crop'));
+});
+
 test('countIssues groups by severity', () => {
   const counts = countIssues([
     { id: 'a', path: '', severity: 'error', section: '', target: '', title: '', message: '' },

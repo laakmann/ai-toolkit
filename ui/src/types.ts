@@ -217,6 +217,7 @@ export interface TrainConfig {
   augmentation_restoration_loss_weight?: number;
   augmentation_restoration_loss_min_t?: number;
   augmentation_restoration_loss_max_t?: number;
+  cache_restoration_targets?: boolean;
   loss_split?: 'diffusion_depth' | 'sum' | null;
   optimizer: string;
   lr: number;

@@ -840,6 +840,23 @@ export function auditJobConfig({ config, arch }: AuditContext): AuditIssue[] {
           'train_turbo trains on very few timesteps. The restoration term is most useful in the low-noise refinement range, so verify it still helps with turbo training.',
       });
     }
+    if ((train as any)?.cache_restoration_targets !== false) {
+      const cacheIncompatible = activeWithAugmentations.find(
+        dataset => (dataset as any).random_crop === true || (dataset as any).random_scale === true,
+      );
+      if (cacheIncompatible) {
+        add({
+          id: 'train.augmentation_restoration.cache_random_crop',
+          path: 'train.cache_restoration_targets',
+          severity: 'warning',
+          section: 'Auxiliary Losses',
+          target: 'aux',
+          title: 'Restoration target caching is disabled by random crop',
+          message:
+            'This dataset uses random_crop or random_scale, so its clean target changes on every load. The restoration loss will encode the target every step instead of caching it. Disable target caching or turn off random cropping to make the cache effective.',
+        });
+      }
+    }
   }
 
   if ((process as any)?.subject_mask?.perceptual_restrict_to_body === true) {
