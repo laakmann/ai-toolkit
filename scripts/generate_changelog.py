@@ -1,0 +1,263 @@
+#!/usr/bin/env python3
+"""Generate the fork changelog commit appendix.
+
+The changelog page has two layers:
+
+* curated highlights in ``ui/src/changelog/entries.ts``
+* a generated commit list in ``ui/src/changelog/commits.generated.ts``
+
+The generated file is committed so the UI never needs a ``.git`` directory at
+runtime (the Docker image builds from an upstream clone and has no fork
+history). Run this script after pulling/merging or before publishing a build.
+
+Usage:
+    python scripts/generate_changelog.py
+    python scripts/generate_changelog.py --check
+    python scripts/generate_changelog.py --check --strict
+    python scripts/generate_changelog.py --base 4a7f2853
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import re
+import subprocess
+import sys
+from datetime import datetime
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+DEFAULT_OUT = ROOT / "ui" / "src" / "changelog" / "commits.generated.ts"
+ENTRIES = ROOT / "ui" / "src" / "changelog" / "entries.ts"
+
+CONVENTIONAL_RE = re.compile(
+    r"^(?P<type>[A-Za-z]+)(?:\((?P<scope>[^)]+)\))?!?:\s*(?P<subject>.+)$"
+)
+KNOWN_TYPES = {
+    "feat",
+    "fix",
+    "perf",
+    "refactor",
+    "docs",
+    "test",
+    "chore",
+    "build",
+    "ci",
+    "style",
+    "revert",
+    "merge",
+}
+REPORT_TYPES = {"feat", "fix", "perf"}
+# The changelog page itself is a meta-change; do not require a changelog entry
+# for its own commits when the generated range is refreshed.
+IGNORED_SCOPES = {"changelog"}
+COMMIT_HASH_RE = re.compile(r"^[0-9a-f]{7,40}$")
+
+
+def git(*args: str, check: bool = True) -> str:
+    result = subprocess.run(
+        ["git", *args],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if check and result.returncode != 0:
+        message = result.stderr.strip() or result.stdout.strip() or "git command failed"
+        raise SystemExit(f"git {' '.join(args)}: {message}")
+    return result.stdout.strip()
+
+
+def resolve_commit(ref: str) -> str:
+    return git("rev-parse", "--verify", f"{ref}^{{commit}}")
+
+
+def resolve_base(explicit: str | None) -> str:
+    if explicit:
+        return resolve_commit(explicit)
+    has_upstream = git("rev-parse", "--verify", "upstream/main", check=False)
+    if not has_upstream:
+        raise SystemExit(
+            "Could not find upstream/main. Add the upstream remote or pass --base <commit>."
+        )
+    return git("merge-base", "HEAD", "upstream/main")
+
+
+def version_at(commit: str) -> str:
+    text = git("show", f"{commit}:version.py", check=False)
+    match = re.search(r"VERSION\s*=\s*['\"]([^'\"]+)['\"]", text)
+    return match.group(1) if match else "unknown"
+
+
+def parse_subject(subject: str) -> tuple[str, str | None, str]:
+    match = CONVENTIONAL_RE.match(subject)
+    if not match:
+        if subject.lower().startswith("merge "):
+            return "merge", None, subject
+        return "other", None, subject
+    commit_type = match.group("type").lower()
+    if commit_type not in KNOWN_TYPES:
+        return "other", None, subject
+    return commit_type, match.group("scope"), match.group("subject").strip()
+
+
+def read_commits(base: str, head: str) -> list[dict]:
+    output = git(
+        "log",
+        "--no-merges",
+        "--date=short",
+        "--pretty=format:%H%x1f%h%x1f%ad%x1f%s",
+        f"{base}..{head}",
+    )
+    commits: list[dict] = []
+    seen_subjects: set[str] = set()
+    for line in output.splitlines():
+        if not line.strip():
+            continue
+        parts = line.split("\x1f", 3)
+        if len(parts) != 4:
+            continue
+        full_hash, short_hash, date, raw_subject = parts
+        commit_type, scope, subject = parse_subject(raw_subject)
+        # Merged branches can replay the same commit subject. Keep the newest
+        # occurrence (git log is newest first) so the appendix does not show
+        # the same change twice.
+        if subject in seen_subjects:
+            continue
+        seen_subjects.add(subject)
+        commits.append(
+            {
+                "hash": full_hash,
+                "shortHash": short_hash,
+                "date": date,
+                "type": commit_type,
+                "scope": scope,
+                "subject": subject,
+            }
+        )
+    # Git log is reverse chronological by topology, which can interleave an
+    # older commit from a merged branch. Sort by date for the UI appendix;
+    # Python's stable sort keeps git order within the same day.
+    commits.sort(key=lambda commit: commit["date"], reverse=True)
+    return commits
+
+
+def ts_string(value: str) -> str:
+    # JSON string literals are valid TypeScript. Keep non-ASCII readable.
+    return json.dumps(value, ensure_ascii=False)
+
+
+def render(commits: list[dict], base: str, head: str, branch: str) -> str:
+    lines = [
+        "// AUTO-GENERATED by scripts/generate_changelog.py — do not edit by hand.",
+        "// Run: python scripts/generate_changelog.py",
+        "import type { ChangelogCommit, ChangelogRange } from './types';",
+        "",
+        "export const CHANGELOG_BASE: ChangelogRange = {",
+        f"  baseCommit: {ts_string(base)},",
+        f"  baseVersion: {ts_string(version_at(base))},",
+        f"  headCommit: {ts_string(head)},",
+        f"  branch: {ts_string(branch)},",
+        f"  generatedAt: {ts_string(datetime.now().astimezone().date().isoformat())},",
+        "};",
+        "",
+        "export const CHANGELOG_COMMITS: ChangelogCommit[] = [",
+    ]
+    for commit in commits:
+        scope = "null" if commit["scope"] is None else ts_string(commit["scope"])
+        lines.append(
+            "  { "
+            f"hash: {ts_string(commit['hash'])}, "
+            f"shortHash: {ts_string(commit['shortHash'])}, "
+            f"date: {ts_string(commit['date'])}, "
+            f"type: {ts_string(commit['type'])}, "
+            f"scope: {scope}, "
+            f"subject: {ts_string(commit['subject'])}"
+            " },"
+        )
+    lines.extend(["];", ""])
+    return "\n".join(lines)
+
+
+def highlighted_commits() -> set[str]:
+    if not ENTRIES.exists():
+        return set()
+    text = ENTRIES.read_text(encoding="utf-8")
+    highlighted: set[str] = set()
+    for block in re.findall(r"commits:\s*\[(.*?)\]", text, re.S):
+        highlighted.update(re.findall(r"['\"]([0-9a-f]{7,40})['\"]", block))
+    return highlighted
+
+
+def check(commits: list[dict], strict: bool) -> int:
+    highlighted = highlighted_commits()
+    known = {commit["shortHash"] for commit in commits}
+    known.update(commit["hash"] for commit in commits)
+
+    missing_from_range = sorted(
+        value for value in highlighted if value not in known and COMMIT_HASH_RE.match(value)
+    )
+    if missing_from_range:
+        print("Curated entries reference commits outside the generated range:")
+        for value in missing_from_range:
+            print(f"  - {value}")
+
+    unhighlighted = [
+        commit
+        for commit in commits
+        if commit["type"] in REPORT_TYPES
+        and commit["scope"] not in IGNORED_SCOPES
+        and commit["shortHash"] not in highlighted
+        and commit["hash"] not in highlighted
+    ]
+    if unhighlighted:
+        print(f"{len(unhighlighted)} feat/fix/perf commit(s) are not in a curated entry:")
+        for commit in unhighlighted:
+            print(f"  {commit['date']}  {commit['shortHash']}  [{commit['type']}] {commit['subject']}")
+    else:
+        print("Every feat/fix/perf commit is referenced by a curated entry.")
+
+    if missing_from_range:
+        print(f"{len(missing_from_range)} curated commit reference(s) are stale.")
+        return 1 if strict else 0
+    if unhighlighted:
+        return 1 if strict else 0
+    return 0
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--base", help="Base commit (default: merge-base HEAD upstream/main)")
+    parser.add_argument("--head", default="HEAD", help="Head commit (default: HEAD)")
+    parser.add_argument("--out", default=str(DEFAULT_OUT), help="Output TypeScript file")
+    parser.add_argument("--check", action="store_true", help="Report coverage instead of writing")
+    parser.add_argument("--strict", action="store_true", help="Exit non-zero on coverage gaps")
+    args = parser.parse_args()
+
+    base = resolve_base(args.base)
+    head = resolve_commit(args.head)
+    branch = git("rev-parse", "--abbrev-ref", "HEAD")
+    commits = read_commits(base, head)
+
+    print(
+        f"{len(commits)} non-merge commits from {base[:8]}..{head[:8]} "
+        f"on {branch} (base version {version_at(base)})"
+    )
+
+    if args.check:
+        return check(commits, args.strict)
+
+    out_path = Path(args.out)
+    if not out_path.is_absolute():
+        out_path = ROOT / out_path
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(render(commits, base, head, branch), encoding="utf-8")
+    print(f"Wrote {out_path.relative_to(ROOT)}")
+    # Still surface coverage gaps after regenerating.
+    check(commits, strict=False)
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
