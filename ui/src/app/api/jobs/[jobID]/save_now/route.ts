@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/server/prisma';
+import { describeError, retryDb } from '@/server/dbRetry';
 
 export async function GET(request: NextRequest, { params }: { params: { jobID: string } }) {
   const { jobID } = await params;
@@ -12,28 +13,27 @@ export async function GET(request: NextRequest, { params }: { params: { jobID: s
     if (existing.job_type !== 'train') {
       return NextResponse.json({ error: 'Only training jobs can be saved' }, { status: 400 });
     }
-    // The gear menu is only shown for running jobs, but a status can change
-    // between the poll and the click. Refuse instead of leaving a flag that
-    // the trainer will never read.
-    if (existing.status !== 'running') {
-      return NextResponse.json(
-        { error: `Job is not running (status: ${existing.status}); nothing to save on the next step.` },
-        { status: 409 },
-      );
-    }
 
-    const job = await prisma.job.update({
-      where: { id: jobID },
-      data: {
-        save_now: true,
-      },
-    });
+    // See sample_now: no status check. The trainer reads the flag at the end of
+    // the next step, so a request made against a stale page still lands on the
+    // resume instead of failing.
+    const job = await retryDb(() =>
+      prisma.job.update({
+        where: { id: jobID },
+        data: {
+          save_now: true,
+        },
+      }),
+    );
 
-    console.log(`Job ${jobID} marked to save on next step`);
+    console.log(`Job ${jobID} marked to save on next step (status: ${job.status})`);
 
     return NextResponse.json(job);
   } catch (error) {
     console.error(`Error requesting save for job ${jobID}:`, error);
-    return NextResponse.json({ error: 'Could not request a save' }, { status: 500 });
+    return NextResponse.json(
+      { error: `Could not request a save: ${describeError(error)}` },
+      { status: 500 },
+    );
   }
 }

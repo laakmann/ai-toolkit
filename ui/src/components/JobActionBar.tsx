@@ -88,6 +88,20 @@ export default function JobActionBar({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pending]);
 
+  // A refresh failure must never be reported as a failed action: the request
+  // may well have landed, and the dialog would then blame the wrong thing (or
+  // claim "Could not request a sample" for a sample that was queued fine).
+  const refresh = () => {
+    try {
+      const result = onRefresh?.() as unknown;
+      if (result && typeof (result as Promise<unknown>).catch === 'function') {
+        (result as Promise<unknown>).catch(error => console.error('Error refreshing job list:', error));
+      }
+    } catch (error) {
+      console.error('Error refreshing job list:', error);
+    }
+  };
+
   const runAction = async (action: PendingAction, fn: () => Promise<void>, waitForJobUpdate = true) => {
     if (pending) return;
     pendingStateKeyRef.current = waitForJobUpdate ? jobStateKey : null;
@@ -130,7 +144,7 @@ export default function JobActionBar({
               if (autoStartQueue) {
                 await startQueue(job.gpu_ids);
               }
-              if (onRefresh) onRefresh();
+              refresh();
             });
           }}
           className={actionButtonClass}
@@ -145,7 +159,7 @@ export default function JobActionBar({
             if (!canRemoveFromQueue) return;
             runAction('remove', async () => {
               await markJobAsStopped(job.id);
-              if (onRefresh) onRefresh();
+              refresh();
             });
           }}
           className={actionButtonClass}
@@ -166,7 +180,7 @@ export default function JobActionBar({
               onConfirm: () =>
                 runAction('stop', async () => {
                   await stopJob(job.id);
-                  if (onRefresh) onRefresh();
+                  refresh();
                 }),
             });
           }}
@@ -187,7 +201,7 @@ export default function JobActionBar({
             openCaptionDatasetModal(
               job.job_ref || '',
               () => {
-                if (onRefresh) onRefresh();
+                refresh();
               },
               { jobId: job.id },
             )
@@ -262,7 +276,7 @@ export default function JobActionBar({
                     'save',
                     async () => {
                       await saveJobNow(job.id);
-                      if (onRefresh) onRefresh();
+                      refresh();
                     },
                     false,
                   );
@@ -285,7 +299,7 @@ export default function JobActionBar({
                     'sample',
                     async () => {
                       await sampleJobNow(job.id);
-                      if (onRefresh) onRefresh();
+                      refresh();
                     },
                     false,
                   );
@@ -310,7 +324,7 @@ export default function JobActionBar({
                   onConfirm: () =>
                     runAction('markStopped', async () => {
                       await markJobAsStopped(job.id);
-                      onRefresh && onRefresh();
+                      refresh();
                     }),
                 });
               }}
