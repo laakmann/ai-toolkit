@@ -4,6 +4,27 @@ export const CHANGELOG_REPO_URL = 'https://github.com/laakmann/ai-toolkit';
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    id: 'pseudo-huber-delta',
+    title: 'Pseudo-Huber loss gains a delta control',
+    summary:
+      'The pseudo-Huber loss had its transition point hardcoded at 0.01, which is far below any realistic latent residual, so it behaved like plain MAE despite the name. The delta is now a setting, with an optional noise-level scaling that keeps detail quadratic at low noise while pushing structure like MSE at high noise.',
+    bullets: [
+      'Pseudo-Huber Delta (default 0.01) sets the error size where the loss stops squaring errors and starts counting them linearly. The default keeps existing jobs training exactly as before.',
+      '0.01 is effectively MAE: almost every real residual is above it, which can look efficient but converge to something generic. 0.05-0.2 is a genuine Huber that keeps legitimate fine detail quadratic while clamping the unlearnable grain/compression tail, the usual cause of crusty texture after long runs.',
+      'Delta σ-Scaling (experimental, 0 = off) multiplies the delta by (1 + scale × σ), so the delta is small at low noise and large at high noise. This is the continuous form of "MSE at high noise, Huber at low noise" instead of a hard switch at a threshold.',
+      'The delta fields only appear when Loss Type is Pseudo-Huber. The job audit warns when a delta small enough to be plain MAE is selected, and when either value is set but cannot apply.',
+      'Changing the delta changes the reported loss magnitude, so runs are not comparable with earlier pseudo-Huber runs.',
+    ],
+    date: '2026-11-17',
+    kind: 'feature',
+    area: 'losses',
+    commits: ['61659677'],
+    where: [
+      { label: 'New Job → Training → Loss Type → Pseudo-Huber Delta', href: '/jobs/new' },
+    ],
+    configKeys: ['train.loss_pseudo_huber_delta', 'train.loss_pseudo_huber_sigma_scale'],
+  },
+  {
     id: 'seed-dataset-controls',
     title: 'Seed datasets: sampling report, per-dataset timestep bias, and a texture-only loss',
     summary:

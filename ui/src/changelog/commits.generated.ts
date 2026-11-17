@@ -5,12 +5,15 @@ import type { ChangelogCommit, ChangelogRange } from './types';
 export const CHANGELOG_BASE: ChangelogRange = {
   baseCommit: "4a7f28532ed6fe81d9f8c00718878bb3b8739015",
   baseVersion: "0.13.42",
-  headCommit: "96f11274cdd31110189f56f72492f91867826c34",
+  headCommit: "61659677bbbf8cac594582a7b5aba0cfef4994cf",
   branch: "test",
-  generatedAt: "2026-11-16",
+  generatedAt: "2026-11-17",
 };
 
 export const CHANGELOG_COMMITS: ChangelogCommit[] = [
+  { hash: "61659677bbbf8cac594582a7b5aba0cfef4994cf", shortHash: "61659677", date: "2026-11-17", type: "feat", scope: "training", subject: "make the pseudo-Huber delta configurable" },
+  { hash: "79036997be68104e1e3333e9400e7bcb59683af6", shortHash: "79036997", date: "2026-11-16", type: "docs", scope: null, subject: "add seed-dataset texture recipe and A/B procedure" },
+  { hash: "4bb04e5184c5613f5bb6c92e5f199f8cb531bc80", shortHash: "4bb04e51", date: "2026-11-16", type: "chore", scope: "changelog", subject: "note seed-dataset sampling and loss controls" },
   { hash: "96f11274cdd31110189f56f72492f91867826c34", shortHash: "96f11274", date: "2026-11-16", type: "feat", scope: "training", subject: "report dataset sampling and add seed-dataset controls" },
   { hash: "02c17ed9d909fe64f6d8abb8019d29cc0f27806d", shortHash: "02c17ed9", date: "2026-11-16", type: "chore", scope: "changelog", subject: "note Save/Sample Next Step feedback" },
   { hash: "dcc68bff5db0b7f3a0cf9b9e198a0258b6fc3bec", shortHash: "dcc68bff", date: "2026-11-16", type: "fix", scope: "training", subject: "make Save/Sample Next Step visible and reliable" },
