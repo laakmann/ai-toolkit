@@ -4,6 +4,23 @@ export const CHANGELOG_REPO_URL = 'https://github.com/laakmann/ai-toolkit';
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    id: 'save-sample-queued',
+    title: 'Save/Sample Next Step no longer fails on a stale page',
+    summary:
+      'Both gear-menu actions required the job row to be running at the exact moment of the click. The queue list polls every 5 seconds, so a page that was a few seconds old could answer with "Could not request a sample" even though nothing was wrong. A request is now always queued, and a failure says what actually broke instead of repeating the dialog title.',
+    bullets: [
+      'The flag routes only reject a missing job or a non-training job. The trainer reads the flag at the end of its next step, including the first step after a resume, so queueing it is always safe.',
+      'The request is retried twice on the transient busy/lock errors SQLite reports while the trainer is writing its own step and progress rows.',
+      'A failed write now answers with the reason, for example "Could not request a save: P1008: database is locked", instead of a generic message that looked identical to the dialog title.',
+      'A refresh failure after a successful request is logged instead of being shown as a failed save or sample.',
+    ],
+    date: '2026-11-17',
+    kind: 'fix',
+    area: 'reliability',
+    commits: ['0fd43600'],
+    where: [{ label: 'Job → gear menu → Save Next Step / Sample Next Step', href: '/jobs' }],
+  },
+  {
     id: 'pseudo-huber-delta',
     title: 'Pseudo-Huber loss gains a delta control',
     summary:
@@ -59,7 +76,7 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
       'The gear-menu actions could look like they did nothing: the request completed in a fraction of a second, the menu closed, and the checkpoint only appeared at the end of the next step. The menu item now shows that a save or sample is requested until the trainer consumes it, and failures are shown instead of being logged to the browser console only.',
     bullets: [
       'Jobs imported with the legacy sd_trainer process type now get the job-flag plumbing in the trainer itself, not only through the launcher rewrite.',
-      'A request against a job that is not running is refused with an explanation instead of leaving a flag nothing will read.',
+      'A request against a job that is not running is queued and consumed at the end of its next step, including the first step after a resume (in earlier builds this was refused instead).',
       'The flag is cleared only after the save or sample succeeds, so a failure does not silently consume the request.',
       'The job log starts with either "[AITK] Job flags: enabled (...)" or the exact reason flags are disabled.',
       'A job that was already running when this was deployed still has the old trainer loaded; stop and resume it once to pick up the change.',
