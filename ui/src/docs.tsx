@@ -515,7 +515,7 @@ const docs: { [key: string]: ConfigDoc } = {
         <strong>Mean Squared Error</strong> is the default and the most predictable choice.{' '}
         <strong>Mean Absolute Error</strong> is less sensitive to outliers, at the cost of a flatter gradient around
         zero. <strong>Pseudo-Huber</strong> behaves like MSE for small errors and like MAE for large ones, which keeps a
-        few badly-fit samples from dominating the step. <strong>Wavelet</strong> computes the loss in the wavelet domain
+        few badly-fit samples from dominating the step; where that switch happens is controlled by its Delta setting. <strong>Wavelet</strong> computes the loss in the wavelet domain
         so structure and frequency content are weighted separately. <strong>Band-Weighted</strong> is MSE on a
         frequency-filtered residual that down-weights the bands the noise has buried at the current timestep, and
         behaves like plain MSE as t approaches zero. <strong>Stepped Recovery</strong> steps the sample forward on the
@@ -524,6 +524,46 @@ const docs: { [key: string]: ConfigDoc } = {
         <br />
         Wavelet, band-weighted, and stepped recovery need the model to expose a scheduler, so they are intended for
         image and video diffusion models. If in doubt, leave this on Mean Squared Error.
+      </>
+    ),
+  },
+  'train.loss_pseudo_huber_delta': {
+    title: 'Pseudo-Huber Delta',
+    description: (
+      <>
+        The error size at which Pseudo-Huber stops behaving like MSE and starts behaving like MAE, measured in the
+        model's own latent units. Below the delta, errors are squared, so real detail is learned strongly. Above it,
+        errors count linearly, so a handful of unlearnable pixels — grain, compression mush, one bad crop — cannot
+        dominate the step.
+        <br />
+        <br />
+        <strong>0.01</strong> is the old hardcoded value and is effectively plain MAE: almost every real residual is
+        far above it. That is why it can look efficient but converges to something slightly generic.{' '}
+        <strong>0.05 – 0.2</strong> is a genuine Huber and the range worth exploring: legitimate fine detail stays
+        quadratic while the unlearnable tail is clamped. That tail is the usual cause of crusty, over-etched texture
+        after long runs. <strong>Above ~0.5</strong> it approaches plain MSE again.
+        <br />
+        <br />
+        Changing the delta changes the reported loss magnitude, so do not compare it against earlier runs. Avoid
+        combining it with SNR weighting (snr_gamma, min_snr_gamma), which was derived for an MSE objective.
+      </>
+    ),
+  },
+  'train.loss_pseudo_huber_sigma_scale': {
+    title: 'Delta σ-Scaling',
+    description: (
+      <>
+        Multiplies the delta by <strong>(1 + scale × σ)</strong>, where σ is the sample's noise level (0 = clean,
+        1 = pure noise). The delta is then small at low noise, clamping the grain tail and keeping detail honest, and
+        large at high noise, where the residual is real structure and should be pushed like MSE. This is the
+        continuous form of "MSE at high noise, Huber at low noise" — one knob instead of a hard switch at a fixed
+        threshold.
+        <br />
+        <br />
+        <strong>0</strong> disables it and leaves the delta fixed. This control is experimental: the right value
+        depends on how your residuals actually scale with noise for your model and dataset, so calibrate it against
+        measured per-noise-level residual statistics rather than a guessed default. Try 1–2 once you have a delta you
+        like.
       </>
     ),
   },

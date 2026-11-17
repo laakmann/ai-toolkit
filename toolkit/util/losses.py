@@ -147,6 +147,54 @@ def highpass_residual_loss(pred, target, bands: int = 1):
     return loss
 
 
+def pseudo_huber_delta(delta: float, sigma=None, sigma_scale: float = 0.0):
+    """Per-sample pseudo-Huber delta, optionally scaled by the noise level.
+
+    ``sigma`` is a noise fraction in [0, 1] per sample (0 = clean, 1 = pure
+    noise). With ``sigma_scale > 0`` the delta becomes
+    ``delta * (1 + sigma_scale * sigma)``: small at low noise, where the only
+    residual left is unlearnable grain, and large at high noise, where the
+    residual is real structure that should be pushed like MSE. ``sigma_scale``
+    of 0 leaves the delta fixed.
+    """
+    delta = float(delta)
+    if sigma is None or sigma_scale <= 0.0:
+        return delta
+    return delta * (1.0 + float(sigma_scale) * sigma)
+
+
+def pseudo_huber_residual_loss(pred, target, delta: float = 0.01, sigma=None, sigma_scale: float = 0.0):
+    """Pseudo-Huber on the residual, elementwise.
+
+    ``delta`` is the residual magnitude at which the loss stops being quadratic
+    (MSE-like, strong gradient for real detail) and becomes linear (MAE-like, so
+    an unlearnable grain/compression tail cannot steer the step). A large delta
+    approaches MSE; a tiny one approaches MAE.
+
+    ``sigma`` / ``sigma_scale`` apply the per-sample delta from
+    :func:`pseudo_huber_delta`. The scalar ``delta`` is subtracted rather than
+    the per-sample value so the logged loss stays comparable between samples;
+    that term carries no gradient either way.
+    """
+    if pred.shape != target.shape:
+        raise ValueError(
+            f"pseudo_huber_residual_loss shape mismatch: {tuple(pred.shape)} vs {tuple(target.shape)}"
+        )
+    diff = pred.float() - target.float()
+    base = float(delta)
+    scaled = pseudo_huber_delta(base, sigma=sigma, sigma_scale=sigma_scale)
+    if isinstance(scaled, float):
+        d_sq = scaled * scaled
+    else:
+        d = scaled.to(device=diff.device, dtype=diff.dtype).flatten()
+        if d.numel() != diff.shape[0]:
+            raise ValueError(
+                f"pseudo_huber_residual_loss expected {diff.shape[0]} sigmas, got {d.numel()}"
+            )
+        d_sq = d.view(-1, *([1] * (diff.dim() - 1))).pow(2)
+    return torch.sqrt(diff.pow(2) + d_sq) - base
+
+
 def band_loss(pred, target, latents, noise, timesteps, is_flow_matching, scheduler, levels: int = 3):
     """MSE on a per-sample frequency-filtered residual: each Laplacian band of the residual is
     weighted by how recoverable that band is at the sample's noise level, snr_k / (1 + snr_k) with

@@ -246,6 +246,8 @@ export interface TrainConfig {
   switch_boundary_every: number;
   loss_type: 'mse' | 'mae' | 'pseudo_huber' | 'wavelet' | 'band' | 'stepped';
   loss_highpass_bands?: number;
+  loss_pseudo_huber_delta?: number;
+  loss_pseudo_huber_sigma_scale?: number;
   do_differential_guidance?: boolean;
   differential_guidance_scale?: number;
   pool_datasets?: boolean;

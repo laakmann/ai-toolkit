@@ -624,6 +624,36 @@ class TrainConfig:
             raise ValueError(
                 f"loss_highpass_bands requires loss_type: mse, got {self.loss_type!r}"
             )
+
+        # Pseudo-Huber delta: the residual size at which the loss stops being
+        # quadratic and becomes linear, in VAE-scaled latent units. Below it,
+        # errors are squared, so real detail is learned strongly; above it they
+        # count linearly, so unlearnable pixels (grain, compression mush, a bad
+        # crop) cannot dominate the step. Only used by loss_type pseudo_huber.
+        #
+        # 0.01 reproduces the previously hardcoded value. At that size almost
+        # every real residual is far above it, so it behaves like MAE; 0.05-0.2
+        # is a genuine Huber that keeps legitimate fine detail quadratic.
+        self.loss_pseudo_huber_delta: float = float(
+            kwargs.get('loss_pseudo_huber_delta', 0.01)
+        )
+        if not math.isfinite(self.loss_pseudo_huber_delta) or self.loss_pseudo_huber_delta <= 0:
+            raise ValueError(
+                f"loss_pseudo_huber_delta must be a positive number, got {self.loss_pseudo_huber_delta}"
+            )
+
+        # Optional sigma scaling: delta(t) = delta * (1 + scale * sigma).
+        # 0 disables it. A positive value makes delta small at low noise (clamp
+        # the grain tail) and large at high noise (behave like MSE, so layout and
+        # composition still train) -- one continuous knob instead of a hard
+        # switch between loss types at a threshold.
+        self.loss_pseudo_huber_sigma_scale: float = float(
+            kwargs.get('loss_pseudo_huber_sigma_scale', 0.0)
+        )
+        if not math.isfinite(self.loss_pseudo_huber_sigma_scale) or self.loss_pseudo_huber_sigma_scale < 0:
+            raise ValueError(
+                f"loss_pseudo_huber_sigma_scale must be >= 0, got {self.loss_pseudo_huber_sigma_scale}"
+            )
         
         # do the loss on a timestep to 0 prediction
         self.t0_loss_target = kwargs.get('t0_loss_target', False)

@@ -527,6 +527,71 @@ test('high-pass bands range is validated', () => {
   assert.ok(issues.some(item => item.id === 'train.loss_highpass_bands.range' && item.severity === 'error'));
 });
 
+test('pseudo-huber delta is valid at a real huber value', () => {
+  const issues = auditJobConfig({
+    config: baseConfig({ train: { loss_type: 'pseudo_huber', loss_pseudo_huber_delta: 0.1 } }),
+    arch,
+  });
+  assert.equal(issues.filter(issue => issue.severity === 'error').length, 0);
+  assert.ok(!issues.some(issue => issue.id.startsWith('train.loss_pseudo_huber_delta')));
+});
+
+test('pseudo-huber delta at the old default is flagged as effectively mae', () => {
+  const issues = auditJobConfig({
+    config: baseConfig({ train: { loss_type: 'pseudo_huber', loss_pseudo_huber_delta: 0.01 } }),
+    arch,
+  });
+  const issue = issues.find(item => item.id === 'train.loss_pseudo_huber_delta.effectively_mae');
+  assert.ok(issue);
+  assert.equal(issue?.severity, 'info');
+});
+
+test('pseudo-huber delta range is validated', () => {
+  for (const bad of [0, -0.1, 9]) {
+    const issues = auditJobConfig({
+      config: baseConfig({ train: { loss_type: 'pseudo_huber', loss_pseudo_huber_delta: bad } }),
+      arch,
+    });
+    assert.ok(
+      issues.some(item => item.id === 'train.loss_pseudo_huber_delta.range' && item.severity === 'error'),
+      `expected range error for ${bad}`
+    );
+  }
+});
+
+test('pseudo-huber delta is ignored without pseudo-huber loss', () => {
+  const issues = auditJobConfig({
+    config: baseConfig({ train: { loss_type: 'mse', loss_pseudo_huber_delta: 0.1 } }),
+    arch,
+  });
+  const issue = issues.find(item => item.id === 'train.loss_pseudo_huber_delta.ignored');
+  assert.ok(issue);
+  assert.equal(issue?.severity, 'warning');
+
+  // the default value must not nag when the loss type is something else
+  const defaults = auditJobConfig({
+    config: baseConfig({ train: { loss_type: 'mse', loss_pseudo_huber_delta: 0.01 } }),
+    arch,
+  });
+  assert.ok(!defaults.some(item => item.id === 'train.loss_pseudo_huber_delta.ignored'));
+});
+
+test('delta sigma scaling is validated and reported as unused', () => {
+  const negative = auditJobConfig({
+    config: baseConfig({
+      train: { loss_type: 'pseudo_huber', loss_pseudo_huber_sigma_scale: -1 },
+    }),
+    arch,
+  });
+  assert.ok(negative.some(item => item.id === 'train.loss_pseudo_huber_sigma_scale.range'));
+
+  const unused = auditJobConfig({
+    config: baseConfig({ train: { loss_type: 'mse', loss_pseudo_huber_sigma_scale: 2 } }),
+    arch,
+  });
+  assert.ok(unused.some(item => item.id === 'train.loss_pseudo_huber_sigma_scale.ignored'));
+});
+
 test('per-dataset high-pass bands errors without mse', () => {
   const issues = auditJobConfig({
     config: baseConfig({

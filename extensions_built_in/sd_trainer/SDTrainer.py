@@ -51,6 +51,7 @@ from toolkit.util.losses import (
     band_loss,
     highpass_residual_loss,
     augmentation_restoration_loss,
+    pseudo_huber_residual_loss,
 )
 from toolkit.loss_split import resolve_loss_split
 from toolkit.latent_perceptual import is_supported_arch
@@ -2139,6 +2140,19 @@ class SDTrainer(BaseSDTrainProcess):
         bands = values.pop() if values else global_bands
         return max(0, bands)
 
+    def loss_sigma_from_timesteps(self, timesteps) -> torch.Tensor:
+        """Map timesteps to a per-sample noise fraction in [0, 1] (0 = clean,
+        1 = pure noise). Used by loss shapes that vary with the noise level,
+        such as the sigma-scaled pseudo-Huber delta."""
+        ts = timesteps.to(self.device_torch).float().flatten()
+        if self.sd.is_flow_matching:
+            return (ts / 1000.0).clamp(0.0, 1.0)
+        ac = self.sd.noise_scheduler.alphas_cumprod.to(
+            self.device_torch, torch.float32
+        )
+        ac_t = ac[ts.long().clamp(0, ac.shape[0] - 1)]
+        return (1.0 - ac_t).clamp(0.0, 1.0).sqrt()
+
     # you can expand these in a child class to make customization easier
     def calculate_loss(
             self,
@@ -2585,9 +2599,22 @@ class SDTrainer(BaseSDTrainProcess):
                     self.additional_logs['loss/fft'] = fft_loss.item()
                     additional_loss += fft_loss
             if self.train_config.loss_type == "pseudo_huber":
-                diff = pred.float() - target.float()
-                c=0.01
-                loss =(torch.sqrt(diff.pow(2) + c ** 2) - c)
+                sigma_scale = self.train_config.loss_pseudo_huber_sigma_scale
+                sigma = None
+                if sigma_scale > 0.0:
+                    sigma = self.loss_sigma_from_timesteps(timesteps)
+                    if sigma.numel() != pred.shape[0]:
+                        # an unexpected batch shape (some adapters double the
+                        # latents); fall back to the fixed delta rather than
+                        # failing a training run over an experimental knob
+                        sigma = None
+                loss = pseudo_huber_residual_loss(
+                    pred,
+                    target,
+                    delta=self.train_config.loss_pseudo_huber_delta,
+                    sigma=sigma,
+                    sigma_scale=sigma_scale,
+                )
             elif self.train_config.loss_type == "mae":
                 loss = torch.nn.functional.l1_loss(pred.float(), target.float(), reduction="none")
             elif self.train_config.loss_type == "wavelet":

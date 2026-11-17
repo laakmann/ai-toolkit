@@ -869,6 +869,35 @@ export default function SimpleJob({
                       { value: 'stepped', label: 'Stepped Recovery' },
                     ]}
                   />
+                  {jobConfig.config.process[0].train.loss_type === 'pseudo_huber' && (
+                    <>
+                      <NumberInput
+                        label="Pseudo-Huber Delta"
+                        className="pt-2"
+                        docKey="train.loss_pseudo_huber_delta"
+                        value={jobConfig.config.process[0].train.loss_pseudo_huber_delta ?? 0.01}
+                        onChange={value =>
+                          setJobConfig(value ?? 0.01, 'config.process[0].train.loss_pseudo_huber_delta')
+                        }
+                        placeholder="0.01"
+                        min={0.001}
+                      />
+                      <NumberInput
+                        label="Delta σ-Scaling (experimental)"
+                        className="pt-2"
+                        docKey="train.loss_pseudo_huber_sigma_scale"
+                        value={jobConfig.config.process[0].train.loss_pseudo_huber_sigma_scale ?? 0}
+                        onChange={value =>
+                          setJobConfig(
+                            value ?? 0,
+                            'config.process[0].train.loss_pseudo_huber_sigma_scale'
+                          )
+                        }
+                        placeholder="0 = off"
+                        min={0}
+                      />
+                    </>
+                  )}
                   <NumberInput
                     label="High-Pass Bands"
                     className="pt-2"

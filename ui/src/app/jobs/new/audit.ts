@@ -338,6 +338,68 @@ export function auditJobConfig({ config, arch }: AuditContext): AuditIssue[] {
   }
 
   // ---------------------------------------------------------
+  // Pseudo-Huber delta rules
+  // ---------------------------------------------------------
+  const huberDelta = asNumber((train as any).loss_pseudo_huber_delta);
+  const huberSigmaScale = asNumber((train as any).loss_pseudo_huber_sigma_scale);
+  if (huberDelta !== null && (!(huberDelta > 0) || huberDelta > 5)) {
+    add({
+      id: 'train.loss_pseudo_huber_delta.range',
+      path: 'train.loss_pseudo_huber_delta',
+      severity: 'error',
+      section: 'Training',
+      target: 'training',
+      title: 'Invalid Pseudo-Huber delta',
+      message: 'The Pseudo-Huber delta must be greater than 0. 0.05-0.2 is the usual range; above ~0.5 approaches MSE.',
+    });
+  }
+  if (lossType === 'pseudo_huber' && huberDelta !== null && huberDelta <= 0.02) {
+    add({
+      id: 'train.loss_pseudo_huber_delta.effectively_mae',
+      path: 'train.loss_pseudo_huber_delta',
+      severity: 'info',
+      section: 'Training',
+      target: 'training',
+      title: 'Pseudo-Huber is effectively MAE',
+      message:
+        'A delta this small makes Pseudo-Huber behave like plain MAE, because almost every real residual is far above it. Raise it to 0.05-0.2 for a genuine Huber that keeps legitimate fine detail quadratic.',
+    });
+  }
+  if (huberDelta !== null && huberDelta !== 0.01 && lossType !== 'pseudo_huber') {
+    add({
+      id: 'train.loss_pseudo_huber_delta.ignored',
+      path: 'train.loss_pseudo_huber_delta',
+      severity: 'warning',
+      section: 'Training',
+      target: 'training',
+      title: 'Pseudo-Huber delta is unused',
+      message: `The Pseudo-Huber delta only applies when Loss Type is "Pseudo-Huber" (currently "${lossType}").`,
+    });
+  }
+  if (huberSigmaScale !== null && huberSigmaScale < 0) {
+    add({
+      id: 'train.loss_pseudo_huber_sigma_scale.range',
+      path: 'train.loss_pseudo_huber_sigma_scale',
+      severity: 'error',
+      section: 'Training',
+      target: 'training',
+      title: 'Invalid delta sigma scaling',
+      message: 'Delta sigma scaling must be 0 (off) or greater.',
+    });
+  }
+  if (huberSigmaScale !== null && huberSigmaScale > 0 && lossType !== 'pseudo_huber') {
+    add({
+      id: 'train.loss_pseudo_huber_sigma_scale.ignored',
+      path: 'train.loss_pseudo_huber_sigma_scale',
+      severity: 'warning',
+      section: 'Training',
+      target: 'training',
+      title: 'Delta sigma scaling is unused',
+      message: `Delta sigma scaling only applies when Loss Type is "Pseudo-Huber" (currently "${lossType}").`,
+    });
+  }
+
+  // ---------------------------------------------------------
   // Per-dataset timestep rules
   // ---------------------------------------------------------
   datasets.forEach((dataset, index) => {
