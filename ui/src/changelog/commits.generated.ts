@@ -5,12 +5,14 @@ import type { ChangelogCommit, ChangelogRange } from './types';
 export const CHANGELOG_BASE: ChangelogRange = {
   baseCommit: "4a7f28532ed6fe81d9f8c00718878bb3b8739015",
   baseVersion: "0.13.42",
-  headCommit: "2dad838a4039e00c6a752dcc051a2704dae0832a",
+  headCommit: "69917ff185cb972a990dc5f771dba9e282187336",
   branch: "test",
   generatedAt: "2026-11-18",
 };
 
 export const CHANGELOG_COMMITS: ChangelogCommit[] = [
+  { hash: "69917ff185cb972a990dc5f771dba9e282187336", shortHash: "69917ff1", date: "2026-11-18", type: "fix", scope: "jobs", subject: "stop leaving a job marked running after a restart" },
+  { hash: "e380c02b98fbe46f8fe10cb1aa6f7769770a0cab", shortHash: "e380c02b", date: "2026-11-18", type: "chore", scope: "changelog", subject: "reference the dataset-mix totals fix" },
   { hash: "2dad838a4039e00c6a752dcc051a2704dae0832a", shortHash: "2dad838a", date: "2026-11-18", type: "fix", scope: "ui", subject: "label partial dataset-mix totals as known totals" },
   { hash: "4134cf69c2221a41ba0296e60c868e3401339b45", shortHash: "4134cf69", date: "2026-11-18", type: "chore", scope: "changelog", subject: "note the dataset mix and grouped dataset card" },
   { hash: "0d84ae0184c432b56e37afbbb9e20e0f297dc2de", shortHash: "0d84ae01", date: "2026-11-18", type: "feat", scope: "ui", subject: "dataset mix, per-resolution repeats and collapsible groups" },

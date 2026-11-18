@@ -4,6 +4,27 @@ export const CHANGELOG_REPO_URL = 'https://github.com/laakmann/ai-toolkit';
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    id: 'job-status-after-restart',
+    title: 'A stopped job stays stopped across a restart',
+    summary:
+      'A job you had stopped could still show as active after a deploy recreated the container, and only "Mark as Stopped" would clear it — leaving the GPU queue waiting on a job that no longer existed. The row was never told the process had ended, because the trainer\'s last status write and the stop button raced, and because the only process watchers live in the worker and vanish when it restarts.',
+    bullets: [
+      'The trainer no longer writes "running" once the job\'s stop flag is set, so pressing Stop is final even if a queued progress update arrives afterwards.',
+      'On startup the worker reconciles rows left active: a stop-requested job becomes Stopped, a job whose process is gone becomes Error with an explanation, and a job that really is still running is re-attached to its watcher so a later crash is recorded.',
+      'Stop no longer silently does nothing when the recorded process id is already gone — the usual case after a deploy. The job is marked stopped either way, and the UI tells you when no pid was recorded at all.',
+      '`deploy.sh` warns before a restart or recreate kills a running job, and refuses to recreate the container when the job database is not bind-mounted (in that case recreating resets the job list to the image\'s copy).',
+    ],
+    date: '2026-11-18',
+    kind: 'fix',
+    area: 'reliability',
+    commits: ['69917ff1'],
+    where: [
+      { label: 'Job → gear menu → Stop / Mark as Stopped', href: '/jobs' },
+      { label: 'Job → sidebar active job list', href: '/jobs' },
+    ],
+    configKeys: [],
+  },
+  {
     id: 'dataset-mix-and-groups',
     title: 'Dataset mix at a glance, and the dataset card folds up',
     summary:
