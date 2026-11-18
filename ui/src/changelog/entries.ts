@@ -19,7 +19,7 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
     date: '2026-11-18',
     kind: 'improvement',
     area: 'datasets',
-    commits: ['0d84ae01'],
+    commits: ['0d84ae01', '2dad838a'],
     where: [
       { label: 'Job → Datasets → per-dataset stats → Share / Over-represented', href: '/jobs/new' },
       { label: 'Job → Datasets → Resolutions → Per-resolution repeats', href: '/jobs/new' },

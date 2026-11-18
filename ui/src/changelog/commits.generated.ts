@@ -5,12 +5,14 @@ import type { ChangelogCommit, ChangelogRange } from './types';
 export const CHANGELOG_BASE: ChangelogRange = {
   baseCommit: "4a7f28532ed6fe81d9f8c00718878bb3b8739015",
   baseVersion: "0.13.42",
-  headCommit: "0d84ae0184c432b56e37afbbb9e20e0f297dc2de",
+  headCommit: "2dad838a4039e00c6a752dcc051a2704dae0832a",
   branch: "test",
   generatedAt: "2026-11-18",
 };
 
 export const CHANGELOG_COMMITS: ChangelogCommit[] = [
+  { hash: "2dad838a4039e00c6a752dcc051a2704dae0832a", shortHash: "2dad838a", date: "2026-11-18", type: "fix", scope: "ui", subject: "label partial dataset-mix totals as known totals" },
+  { hash: "4134cf69c2221a41ba0296e60c868e3401339b45", shortHash: "4134cf69", date: "2026-11-18", type: "chore", scope: "changelog", subject: "note the dataset mix and grouped dataset card" },
   { hash: "0d84ae0184c432b56e37afbbb9e20e0f297dc2de", shortHash: "0d84ae01", date: "2026-11-18", type: "feat", scope: "ui", subject: "dataset mix, per-resolution repeats and collapsible groups" },
   { hash: "199763dc2c508c145e465d5db6a0a9ac50c4792e", shortHash: "199763dc", date: "2026-11-18", type: "chore", scope: "changelog", subject: "regenerate after the mixed-loss revert" },
   { hash: "dbb29b2af79e65c8a1be97b0a976cf2576a6470d", shortHash: "dbb29b2a", date: "2026-11-18", type: "other", scope: null, subject: "Revert \"fix(ui): do not recommend a lever a mixed batch averages away\"" },
