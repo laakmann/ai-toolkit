@@ -212,10 +212,12 @@ datasets:
     # loss_highpass_bands: 2
 ```
 
-Keep `batch_size` the same as the character set. Per-dataset bias and high-pass
-need **either** `batch_size: 1` **or** a batch drawn entirely from one dataset —
-`buckets: true` gives you the latter, `buckets: false` with `batch_size > 1`
-mixes datasets and will raise.
+Keep `batch_size` the same as the character set. A per-dataset timestep bias
+still needs **either** `batch_size: 1` **or** a batch drawn entirely from one
+dataset — `buckets: true` gives you the latter, `buckets: false` with
+`batch_size > 1` mixes datasets and the trainer draws one timestep schedule for
+the whole batch. The loss knobs (`loss_type`, `loss_highpass_bands`) are applied
+per sample and do not have this restriction.
 
 `num_repeats: 1.0` counts as an integer and keeps the exact-shuffle path. Only a
 genuinely fractional value switches the whole loader (character set included) to
@@ -228,7 +230,8 @@ the weighted sampler.
 | `num_repeats` (fractional) | Relative sampler weight | Flips **all** datasets to with-replacement sampling; epoch length becomes `round(total_mass)` |
 | `min_denoising_steps` | Restricts the timestep index range | Index, not a count. 750/1000 ≈ σ 0.25 on flowmatch. Fixed-step timestep types ignore it |
 | `content_or_style` (per dataset) | Soft cubic bias to low (`style`) or high (`content`) noise | Ignored by fixed-step types; needs a homogeneous batch |
-| `loss_highpass_bands` (per dataset) | Loss on only the finest N Laplacian bands | Requires `loss_type: mse`; loss values are **not** comparable to a normal run |
+| `loss_highpass_bands` (per dataset) | Loss on only the finest N Laplacian bands | Requires `loss_type: mse` for that dataset; loss values are **not** comparable to a normal run |
+| `loss_type` (per dataset) | `mse` / `mae` / `pseudo_huber` for this dataset, inherit otherwise | Applied per sample, so it survives pooled/buckets-off batches. The batch mean weights by loss magnitude, so balance with `loss_multiplier` |
 
 Use **one** of `min_denoising_steps` or `content_or_style` per experiment. They
 compose, but stacking them makes the A/B unreadable.
