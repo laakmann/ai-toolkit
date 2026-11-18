@@ -58,7 +58,7 @@ A usable rule: **keep the window at or below 1–2% of total steps.** For 5k–2
 
 ## Three things that surprise people
 
-**1. There is no bias correction, so early checkpoints are weak.** The shadow starts at the initial weights — for LoRA, zero — and is never corrected for that (unlike Adam's bias correction). Early artifacts are therefore damped by roughly `1 − decay^t`:
+**1. There is no bias correction, so early checkpoints in a fresh run are weak.** The shadow starts at the initial weights — for LoRA, zero — and is never corrected for that (unlike Adam's bias correction). Early artifacts are therefore damped by roughly `1 − decay^t`:
 
 | `ema_decay` | step 100 | step 300 | step 1000 |
 | --- | --- | --- | --- |
@@ -69,7 +69,7 @@ If a preview at step 100–300 looks like nothing is happening, this is usually 
 
 **2. Decay counts optimizer steps, not images.** EMA is updated once per optimizer step, after `optimizer.step()`. With `gradient_accumulation: 6` and `batch_size: 2`, a `0.99` window covers about 1,200 images, not 200. Changing accumulation changes the wall-clock meaning of a given decay.
 
-**3. Resuming restarts the average.** The shadow is not carried in the checkpoint, so after a resume it re-initialises from the loaded weights. Artifacts saved shortly after a resume are less smoothed than the step number suggests.
+**3. The checkpoint is the average, not the live weights.** `save()` swaps the shadow into the parameters, writes the file, then swaps the live weights back — so the artifact *is* the moving average. Resuming loads that file before `setup_ema()` runs, which re-creates the shadow from it, so the average carries across a restart instead of restarting. What does not survive is the live, un-averaged state: training continues from the averaged point, which is the point you wanted anyway.
 
 ## The extra knobs
 
@@ -77,6 +77,16 @@ Both are off by default and rarely needed.
 
 - `use_feedback` pulls the *live* weights toward the shadow on every update, which is a weak restoring force that damps oscillation. Keep `feedback_rate` well below `1 − decay`, or the feedback dominates the optimizer.
 - `param_multiplier` multiplies the live weights on every update, which behaves like weight decay for parameters that have no bias term. `1.0` disables it.
+
+## Stopping and resuming
+
+A restart is cheaper than it looks, and none of the cost is the EMA lag:
+
+- `optimizer.pt` next to the checkpoint is restored, and the step number comes from the file's metadata, so Adam's moments and the LR schedule continue where they left off instead of warming up again.
+- The average is what was saved, so it carries over — see gotcha 3 above.
+- Stopping is not a save. Everything after the last periodic checkpoint is discarded (up to `save_every` steps if you stop mid-interval), which is the real cost of an interruption.
+- Adam's moments were computed at the live point while the parameters now sit at the averaged one. That mismatch is noise-scale: a one-step transient, not steps you need to re-train.
+- The exception is changing the LoRA rank on resume: that drops `optimizer.pt` and does restart Adam cold.
 
 ## Picking a value
 

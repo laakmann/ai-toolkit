@@ -5,12 +5,13 @@ import type { ChangelogCommit, ChangelogRange } from './types';
 export const CHANGELOG_BASE: ChangelogRange = {
   baseCommit: "4a7f28532ed6fe81d9f8c00718878bb3b8739015",
   baseVersion: "0.13.42",
-  headCommit: "de55e1c5352ff4369638830ecb43df546a23aabd",
+  headCommit: "16b3043c60484e04b441fce9a89271121a280f5c",
   branch: "test",
   generatedAt: "2026-11-18",
 };
 
 export const CHANGELOG_COMMITS: ChangelogCommit[] = [
+  { hash: "16b3043c60484e04b441fce9a89271121a280f5c", shortHash: "16b3043c", date: "2026-11-18", type: "chore", scope: "changelog", subject: "note the Documents tab" },
   { hash: "de55e1c5352ff4369638830ecb43df546a23aabd", shortHash: "de55e1c5", date: "2026-11-18", type: "feat", scope: "ui", subject: "Documents tab backed by markdown files in the repo" },
   { hash: "a11bc707c963b10d38948a10f2234a7c401e1254", shortHash: "a11bc707", date: "2026-11-18", type: "chore", scope: "changelog", subject: "reference the stop warning wording fix" },
   { hash: "fb9199d3b82924fff332c0583b5031efde3d6206", shortHash: "fb9199d3", date: "2026-11-18", type: "fix", scope: "jobs", subject: "clarify the stop warning when the process cannot be signalled" },
