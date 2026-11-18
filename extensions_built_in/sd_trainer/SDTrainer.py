@@ -14,7 +14,7 @@ from toolkit import train_tools
 from toolkit.bad_state_guard import BadStatePool
 from toolkit.basic import value_map, adain, get_mean_std
 from toolkit.clip_vision_adapter import ClipVisionAdapter
-from toolkit.config_modules import GenerateImageConfig, FaceIDConfig, DepthConsistencyConfig, SubjectMaskConfig
+from toolkit.config_modules import GenerateImageConfig, FaceIDConfig, DepthConsistencyConfig, SubjectMaskConfig, resolve_batch_loss_specs
 from toolkit.data_loader import get_dataloader_datasets
 from toolkit.data_transfer_object.data_loader import DataLoaderBatchDTO, FileItemDTO
 from toolkit.dto import DTO
@@ -52,6 +52,7 @@ from toolkit.util.losses import (
     highpass_residual_loss,
     augmentation_restoration_loss,
     pseudo_huber_residual_loss,
+    assemble_per_sample_loss,
 )
 from toolkit.loss_split import resolve_loss_split
 from toolkit.latent_perceptual import is_supported_arch
@@ -2120,25 +2121,94 @@ class SDTrainer(BaseSDTrainProcess):
 
         return output, batch.tensor.to(self.device_torch, dtype=get_torch_dtype(self.train_config.dtype))
 
-    def resolve_loss_highpass_bands(self, batch) -> int:
-        """Bands for this batch's high-pass loss, or 0 for the plain loss.
+    def resolve_loss_specs(self, batch, batch_size: int):
+        """The (loss_type, loss_highpass_bands) this batch's samples train with.
 
-        Mirrors the other dataset-level loss overrides: the value must be the
-        same for every item in the batch. Batches are grouped by dataset when
-        buckets are enabled, so this only trips on pooled/mixed batches.
+        A batch normally holds one dataset (batches are built inside each dataset
+        when buckets are on, and reg / non-reg use separate loaders), but pooled
+        datasets and buckets-off runs mix them, so this resolves per sample. That
+        is what lets two datasets in one batch use different metrics without
+        forcing batch_size 1.
         """
-        global_bands = int(getattr(self.train_config, 'loss_highpass_bands', 0) or 0)
-        values = set()
-        for file_item in getattr(batch, 'file_items', []) or []:
-            value = getattr(file_item.dataset_config, 'loss_highpass_bands', None)
-            values.add(global_bands if value is None else int(value))
-        if len(values) > 1:
-            raise ValueError(
-                "Dataset-level loss_highpass_bands requires batch_size == 1 or a "
-                f"homogeneous batch, got bands {sorted(values)}"
+        return resolve_batch_loss_specs(
+            getattr(batch, 'file_items', None), self.train_config, batch_size
+        )
+
+    def compute_diffusion_loss(
+            self,
+            loss_type: str,
+            pred,
+            target,
+            timesteps,
+            batch,
+            noise,
+            noisy_latents,
+    ):
+        """The residual loss for one metric type, elementwise per sample.
+
+        Split out of calculate_loss so the per-dataset dispatch can call it on a
+        slice of the batch. The batch-level metrics (wavelet, band, stepped) stay
+        here because they need the rest of the batch DTO; a dataset may not select
+        them, but the global loss type still can.
+        """
+        if loss_type == "pseudo_huber":
+            sigma_scale = self.train_config.loss_pseudo_huber_sigma_scale
+            sigma = None
+            if sigma_scale > 0.0:
+                sigma = self.loss_sigma_from_timesteps(timesteps)
+                if sigma.numel() != pred.shape[0]:
+                    # an unexpected batch shape (some adapters double the
+                    # latents); fall back to the fixed delta rather than
+                    # failing a training run over an experimental knob
+                    sigma = None
+            return pseudo_huber_residual_loss(
+                pred,
+                target,
+                delta=self.train_config.loss_pseudo_huber_delta,
+                sigma=sigma,
+                sigma_scale=sigma_scale,
             )
-        bands = values.pop() if values else global_bands
-        return max(0, bands)
+        if loss_type == "mae":
+            return torch.nn.functional.l1_loss(pred.float(), target.float(), reduction="none")
+        if loss_type == "wavelet":
+            return wavelet_loss(pred, batch.latents, noise)
+        if loss_type == "band":
+            # per-sample frequency-weighted MSE: bands the noise has buried at this t drop out
+            return band_loss(
+                pred, target, batch.latents, noise, timesteps,
+                self.sd.is_flow_matching, self.sd.noise_scheduler,
+            )
+        if loss_type == "stepped":
+            # the way this loss works, it is low, increase it to match predictable LR effects
+            return stepped_loss(
+                pred, batch.latents, noise, noisy_latents, timesteps,
+                self.sd.noise_scheduler,
+            ) * 10.0
+        return torch.nn.functional.mse_loss(pred.float(), target.float(), reduction="none")
+
+    def compute_mixed_diffusion_loss(self, loss_specs, pred, target, timesteps):
+        """Apply each sample's own metric and assemble one per-sample loss tensor.
+
+        The batch is only reduced to a scalar by the caller's ``.mean()``, so each
+        group is computed on its own slice and written back into place.
+
+        The batch mean weights by loss magnitude, not sample count: mixing MSE
+        with Pseudo-Huber at a small delta makes the Pseudo-Huber samples
+        contribute less per step. loss_multiplier is the per-dataset lever for
+        that, and the UI audit reports when it matters.
+        """
+        loss, bands_used = assemble_per_sample_loss(
+            loss_specs,
+            pred,
+            target,
+            timesteps,
+            lambda loss_type, pred_slice, target_slice, ts_slice: self.compute_diffusion_loss(
+                loss_type, pred_slice, target_slice, ts_slice, None, None, None
+            ),
+        )
+        if bands_used > 0:
+            self.additional_logs['loss/highpass_bands'] = bands_used
+        return loss
 
     def loss_sigma_from_timesteps(self, timesteps) -> torch.Tensor:
         """Map timesteps to a per-sample noise fraction in [0, 1] (0 = clean,
@@ -2598,43 +2668,23 @@ class SDTrainer(BaseSDTrainProcess):
                     fft_loss = fft_loss.mean()
                     self.additional_logs['loss/fft'] = fft_loss.item()
                     additional_loss += fft_loss
-            if self.train_config.loss_type == "pseudo_huber":
-                sigma_scale = self.train_config.loss_pseudo_huber_sigma_scale
-                sigma = None
-                if sigma_scale > 0.0:
-                    sigma = self.loss_sigma_from_timesteps(timesteps)
-                    if sigma.numel() != pred.shape[0]:
-                        # an unexpected batch shape (some adapters double the
-                        # latents); fall back to the fixed delta rather than
-                        # failing a training run over an experimental knob
-                        sigma = None
-                loss = pseudo_huber_residual_loss(
-                    pred,
-                    target,
-                    delta=self.train_config.loss_pseudo_huber_delta,
-                    sigma=sigma,
-                    sigma_scale=sigma_scale,
+            # Per-sample loss. A batch normally holds one dataset: batches are
+            # built inside each dataset when buckets are on, and reg / non-reg
+            # use separate loaders. Pooled datasets and buckets-off runs mix
+            # them, so the dataset-level loss choice is resolved per sample
+            # instead of per batch (which is why it no longer needs batch_size 1).
+            loss_specs = self.resolve_loss_specs(batch, pred.shape[0])
+            if len(set(loss_specs)) == 1:
+                # one metric for the whole batch: the plain path, unchanged
+                loss_type, highpass_bands = loss_specs[0]
+                loss = self.compute_diffusion_loss(
+                    loss_type, pred, target, timesteps, batch, noise, noisy_latents
                 )
-            elif self.train_config.loss_type == "mae":
-                loss = torch.nn.functional.l1_loss(pred.float(), target.float(), reduction="none")
-            elif self.train_config.loss_type == "wavelet":
-                loss = wavelet_loss(pred, batch.latents, noise)
-            elif self.train_config.loss_type == "band":
-                # per-sample frequency-weighted MSE: bands the noise has buried at this t drop out
-                loss = band_loss(pred, target, batch.latents, noise, timesteps, self.sd.is_flow_matching, self.sd.noise_scheduler)
-            elif self.train_config.loss_type == "stepped":
-                loss = stepped_loss(pred, batch.latents, noise, noisy_latents, timesteps, self.sd.noise_scheduler)
-                # the way this loss works, it is low, increase it to match predictable LR effects
-                loss = loss * 10.0
+                if highpass_bands > 0:
+                    loss = highpass_residual_loss(pred, target, highpass_bands)
+                    self.additional_logs['loss/highpass_bands'] = highpass_bands
             else:
-                loss = torch.nn.functional.mse_loss(pred.float(), target.float(), reduction="none")
-
-            # Optional: keep only the fine detail of the residual so coarse
-            # structure (layout, identity) carries no gradient.
-            highpass_bands = self.resolve_loss_highpass_bands(batch)
-            if highpass_bands > 0:
-                loss = highpass_residual_loss(pred, target, highpass_bands)
-                self.additional_logs['loss/highpass_bands'] = highpass_bands
+                loss = self.compute_mixed_diffusion_loss(loss_specs, pred, target, timesteps)
 
             loss = loss * local_loss_scale
             

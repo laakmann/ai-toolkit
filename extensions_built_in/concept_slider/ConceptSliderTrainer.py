@@ -35,6 +35,9 @@ class ConceptSliderTrainer(DiffusionTrainer):
     def __init__(self, process_id: int, job, config: OrderedDict, **kwargs):
         super().__init__(process_id, job, config, **kwargs)
         self.do_guided_loss = True
+        self.reject_per_dataset_loss_on_bypass_path(
+            'this trainer replaces the diffusion residual with a guided loss'
+        )
 
         self.slider: ConceptSliderTrainerConfig = ConceptSliderTrainerConfig(
             **self.config.get("slider", {})

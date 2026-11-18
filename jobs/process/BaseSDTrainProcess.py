@@ -76,7 +76,7 @@ from tqdm import tqdm
 
 from toolkit.config_modules import SaveConfig, LoggingConfig, SampleConfig, NetworkConfig, TrainConfig, ModelConfig, \
     GenerateImageConfig, EmbeddingConfig, DatasetConfig, preprocess_dataset_raw_config, AdapterConfig, GuidanceConfig, validate_configs, \
-    DecoratorConfig
+    DecoratorConfig, effective_loss_settings, validate_per_dataset_loss_override
 from toolkit.logging_aitk import create_logger
 from diffusers import FluxTransformer2DModel
 from toolkit.accelerator import get_accelerator, unwrap_model
@@ -262,6 +262,16 @@ class BaseSDTrainProcess(BaseTrainProcess):
             ('latent_perceptual_loss_weight', 'latent_perceptual_loss_min_t', 'latent_perceptual_loss_max_t'),
         ]
 
+        any_dataset_loss_override = any(
+            getattr(dataset, 'loss_type', None) is not None
+            for dataset in self.dataset_configs
+        )
+        if any_dataset_loss_override and getattr(self.train_config, 'inverted_mask_prior', False):
+            print_acc(
+                "[config] warning: datasets[].loss_type does not reach inverted_mask_prior, "
+                "which picks L1 or MSE from train.loss_type"
+            )
+
         for dataset in self.dataset_configs:
             dataset_name = dataset.folder_path or dataset.dataset_path or "unknown"
             dataset_name = os.path.basename(str(dataset_name).rstrip("/")) or "unknown"
@@ -289,12 +299,20 @@ class BaseSDTrainProcess(BaseTrainProcess):
                 print_acc(
                     f"[config] warning: dataset={dataset_name} diffusion_loss_weight is not read by the trainer"
                 )
-            if getattr(dataset, 'loss_highpass_bands', None):
-                if self.train_config.loss_type != 'mse':
-                    raise ValueError(
-                        f"dataset={dataset_name} sets loss_highpass_bands but loss_type is "
-                        f"{self.train_config.loss_type!r}; the high-pass loss requires loss_type: mse"
-                    )
+
+            # Per-dataset loss choice. Resolved with the inherited bands so the
+            # pair is checked together (the metric and the high-pass override
+            # cannot contradict each other), then validated against the paths that
+            # bypass the residual loss. Printed unconditionally: an inheritance
+            # mistake should be visible before step 1, not inferred from a curve.
+            validate_per_dataset_loss_override(dataset, self.train_config, dataset_name)
+            effective_loss_type, effective_highpass_bands = effective_loss_settings(
+                dataset, self.train_config
+            )
+            print_acc(
+                f"[config] loss: dataset={dataset_name} "
+                f"type={effective_loss_type} bands={effective_highpass_bands}"
+            )
 
             dataset_depth_weight = getattr(dataset, 'depth_loss_weight', None) or 0
             if dataset_depth_weight > 0:
@@ -456,6 +474,22 @@ class BaseSDTrainProcess(BaseTrainProcess):
         self.additional_logs = {}
         # cached latents, prompt embeds, and fixed noise for validation
         self._validation_cache = None
+
+    def reject_per_dataset_loss_on_bypass_path(self, reason: str):
+        """Error if any dataset picks a loss type the current step never applies.
+
+        Called by subclasses once they know they replace the residual loss for
+        every step (guided loss, mean_flow, ...). Those paths never reach the
+        per-sample dispatch, so an override would be accepted and then ignored.
+        """
+        for dataset in self.dataset_configs:
+            if getattr(dataset, 'loss_type', None) is None:
+                continue
+            name = dataset.folder_path or dataset.dataset_path or 'unknown'
+            name = os.path.basename(str(name).rstrip('/')) or 'unknown'
+            validate_per_dataset_loss_override(
+                dataset, self.train_config, dataset_name=name, reason=reason
+            )
 
     def post_process_generate_image_config_list(self, generate_image_config_list: List[GenerateImageConfig]):
         # override in subclass

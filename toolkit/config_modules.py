@@ -10,6 +10,7 @@ import torchaudio
 from toolkit.audio.album_artwork import add_album_artwork
 from toolkit.prompt_utils import PromptEmbeds
 from toolkit.timestep_weighing.quantile_weights import validate_timestep_weights
+from toolkit.util.losses import PER_SAMPLE_LOSS_TYPES, BATCH_ONLY_LOSS_TYPES
 from torchao.quantization.quant_primitives import _DTYPE_TO_BIT_WIDTH
 
 ImgExt = Literal['jpg', 'png', 'webp']
@@ -1306,6 +1307,29 @@ class DatasetConfig:
         self.replacements: List[str] = kwargs.get('replacements', [])
         self.loss_multiplier: float = kwargs.get('loss_multiplier', 1.0)
         self.diffusion_loss_weight: Union[float, None] = kwargs.get('diffusion_loss_weight', None)
+        # Per-dataset override of the diffusion residual metric. None inherits
+        # train.loss_type, which is what almost every dataset should do.
+        #
+        # Only the elementwise metrics are allowed: a batch can contain more than
+        # one dataset (pooled datasets, or buckets disabled), so this is applied
+        # per sample. wavelet / band / stepped / mean_flow need extra inputs,
+        # batch statistics, or replace the whole step, so they cannot be sliced.
+        self.loss_type: Union[str, None] = kwargs.get('loss_type', None)
+        if self.loss_type is not None:
+            self.loss_type = str(self.loss_type).lower()
+            if self.loss_type not in PER_SAMPLE_LOSS_TYPES:
+                if self.loss_type in BATCH_ONLY_LOSS_TYPES:
+                    raise ValueError(
+                        f"loss_type {self.loss_type!r} cannot be set per dataset: it "
+                        "is not computed elementwise from (pred, target), so it "
+                        "cannot be applied to a subset of a batch. Use it as the "
+                        f"global train.loss_type, or choose one of "
+                        f"{', '.join(PER_SAMPLE_LOSS_TYPES)}."
+                    )
+                raise ValueError(
+                    f"Unknown dataset loss_type: {self.loss_type!r}. "
+                    f"Allowed: {', '.join(PER_SAMPLE_LOSS_TYPES)}."
+                )
         # Per-dataset override for the high-pass loss. None inherits the global
         # value; 0 keeps the full-band loss for this dataset.
         self.loss_highpass_bands: Union[int, None] = kwargs.get('loss_highpass_bands', None)
@@ -1421,6 +1445,100 @@ class DatasetConfig:
         self.do_audio: bool = kwargs.get('do_audio', False) # load audio from video files for models that support it
         self.audio_preserve_pitch: bool = kwargs.get('audio_preserve_pitch', False) # preserve pitch when stretching audio to fit num_frames
         self.audio_normalize: bool = kwargs.get('audio_normalize', False) # normalize audio volume levels when loading
+
+
+def effective_loss_settings(dataset_config, train_config) -> Tuple[str, int]:
+    """The (loss_type, loss_highpass_bands) a dataset actually trains with.
+
+    Both settings inherit from the train config unless the dataset sets them, and
+    they are checked as a pair because a dataset can override one and inherit the
+    other. ``loss_type: mae`` on a job whose ``train.loss_highpass_bands`` is 2
+    used to pass every individual check, then have its metric replaced by a
+    high-pass MSE.
+    """
+    loss_type = getattr(dataset_config, 'loss_type', None) or train_config.loss_type
+    bands = getattr(dataset_config, 'loss_highpass_bands', None)
+    if bands is None:
+        bands = getattr(train_config, 'loss_highpass_bands', 0)
+    bands = int(bands or 0)
+    if bands > 0 and loss_type != 'mse':
+        raise ValueError(
+            "loss_highpass_bands requires loss_type: mse. This dataset resolves to "
+            f"loss_type={loss_type!r} with loss_highpass_bands={bands}; set the "
+            "dataset's loss_type to mse, or its bands to 0."
+        )
+    return loss_type, bands
+
+
+def resolve_batch_loss_specs(file_items, train_config, batch_size: int) -> List[Tuple[str, int]]:
+    """Per-sample (loss_type, loss_highpass_bands) for one batch.
+
+    Each item resolves from its own dataset, so a batch that mixes datasets still
+    applies the right metric to each part of it. The list is indexed by batch
+    position, which is how the trainer slices the residual.
+
+    If the item list does not line up with the latent batch (some adapters double
+    the latents), every sample gets the first item's settings rather than failing
+    the run on a bookkeeping mismatch.
+    """
+    file_items = list(file_items or [])
+    if len(file_items) == batch_size:
+        return [
+            effective_loss_settings(file_item.dataset_config, train_config)
+            for file_item in file_items
+        ]
+
+    source = file_items[0].dataset_config if file_items else None
+    return [effective_loss_settings(source, train_config)] * max(1, batch_size)
+
+
+def validate_per_dataset_loss_override(
+        dataset_config,
+        train_config,
+        dataset_name: str = 'dataset',
+        reason: Optional[str] = None,
+) -> None:
+    """Reject a per-dataset loss choice on a path that never reaches it.
+
+    The trainer applies ``datasets[].loss_type`` where it computes the residual.
+    A few configurations replace that step wholesale, so the field would be
+    accepted and then silently ignored; erroring is the only honest answer.
+    ``reason`` names one of those configurations; without it the dataset-local
+    checks run.
+    """
+    dataset_loss_type = getattr(dataset_config, 'loss_type', None)
+    if dataset_loss_type is None:
+        return
+
+    if reason is not None:
+        raise ValueError(
+            f"dataset={dataset_name} sets loss_type={dataset_loss_type!r}, but "
+            f"{reason}. A per-dataset loss only applies to the standard diffusion "
+            "residual loss; remove the override or change the job settings."
+        )
+
+    if train_config.loss_type not in PER_SAMPLE_LOSS_TYPES:
+        raise ValueError(
+            f"dataset={dataset_name} sets loss_type={dataset_loss_type!r}, but the "
+            f"job's train.loss_type is {train_config.loss_type!r}. Mixing a "
+            "batch-level loss with a per-dataset one is not supported; set "
+            f"train.loss_type to one of {', '.join(PER_SAMPLE_LOSS_TYPES)}."
+        )
+
+    if train_config.loss_target in ('source', 'unaugmented'):
+        raise ValueError(
+            f"dataset={dataset_name} sets loss_type={dataset_loss_type!r}, but "
+            f"train.loss_target={train_config.loss_target!r} computes a fixed "
+            "weighted MSE against the source/unaugmented latent and never reads "
+            "the loss type."
+        )
+
+    if getattr(dataset_config, 'unconditional_path', None) is not None:
+        raise ValueError(
+            f"dataset={dataset_name} sets loss_type={dataset_loss_type!r}, but it "
+            "also sets unconditional_path, which trains through the guided loss "
+            "and never reads the loss type."
+        )
 
 
 def preprocess_dataset_raw_config(raw_config: List[dict]) -> List[dict]:

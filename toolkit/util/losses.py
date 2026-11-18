@@ -2,6 +2,75 @@ import torch
 import torch.nn.functional as F
 
 
+# Loss types a single dataset may select for itself. They share the property the
+# per-dataset override depends on: the loss is computed elementwise from
+# (pred, target), so it can be applied to any subset of a batch. A batch can mix
+# datasets (pooled datasets, or buckets disabled), so anything that needs batch
+# statistics or replaces the whole step is excluded.
+PER_SAMPLE_LOSS_TYPES = ("mse", "mae", "pseudo_huber")
+
+# Recognized loss types that cannot be chosen per dataset. Kept separate from
+# unknown values so validation can say why instead of calling them typos.
+BATCH_ONLY_LOSS_TYPES = ("wavelet", "band", "stepped", "mean_flow")
+
+
+def group_batch_indices(keys):
+    """Map each distinct key to the batch indices that use it.
+
+    ``group_batch_indices(['mse', 'pseudo_huber', 'mse'])`` returns
+    ``{'mse': [0, 2], 'pseudo_huber': [1]}``. Keys may be any hashable value,
+    including the (loss_type, highpass_bands) tuple the trainer dispatches on.
+    Insertion order is first-seen, so a uniform batch yields exactly one group
+    and can take the plain code path.
+    """
+    groups = {}
+    for index, key in enumerate(keys):
+        groups.setdefault(key, []).append(index)
+    return groups
+
+
+def assemble_per_sample_loss(specs, pred, target, timesteps, compute):
+    """Build one per-sample loss tensor from per-sample (loss_type, bands) specs.
+
+    ``specs[i]`` is what sample ``i`` trains with. ``compute(loss_type,
+    pred_slice, target_slice, timesteps_slice)`` returns the elementwise residual
+    loss for that subset, which is why only metrics that read nothing but
+    (pred, target, t) can be mixed this way.
+
+    A spec with ``bands > 0`` uses the high-pass metric instead of ``compute``,
+    since that override replaces the metric for the samples that ask for it.
+    Returns ``(loss, max_bands_used)``; the caller keeps the log channel.
+    """
+    loss = None
+    bands_used = 0
+    for (loss_type, highpass_bands), indices in group_batch_indices(specs).items():
+        if loss_type not in PER_SAMPLE_LOSS_TYPES:
+            # validation rejects this at job start; belt and braces for a config
+            # that reached here some other way
+            raise ValueError(
+                f"Cannot mix loss_type={loss_type!r} per dataset: it is not "
+                "computed elementwise from (pred, target). Allowed per dataset: "
+                f"{', '.join(PER_SAMPLE_LOSS_TYPES)}."
+            )
+        pred_slice = pred[indices]
+        target_slice = target[indices]
+        if highpass_bands > 0:
+            term = highpass_residual_loss(pred_slice, target_slice, highpass_bands)
+            bands_used = max(bands_used, highpass_bands)
+        else:
+            term = compute(loss_type, pred_slice, target_slice, timesteps[indices])
+        if loss is None:
+            # allocate from the full residual, not from this group's slice: term
+            # has the group's batch dimension, which is usually smaller
+            loss = torch.empty_like(pred, dtype=term.dtype, device=term.device)
+        loss[indices] = term
+
+    if loss is None:
+        raise ValueError("assemble_per_sample_loss received an empty batch")
+    return loss, bands_used
+
+
+
 _dwt = None
 
 
