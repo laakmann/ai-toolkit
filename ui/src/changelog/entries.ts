@@ -4,6 +4,30 @@ export const CHANGELOG_REPO_URL = 'https://github.com/laakmann/ai-toolkit';
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    id: 'dataset-mix-and-groups',
+    title: 'Dataset mix at a glance, and the dataset card folds up',
+    summary:
+      'A multi-dataset job was hard to read while editing it: the percentage breakdown lived in your head, the repeat field moved columns when you picked a second resolution, and three override blocks pushed everything else off screen. Each dataset now reports its share of the samples, the list ends with a mixed table, repeats have one fixed home, and the override blocks collapse to a status line.',
+    bullets: [
+      'Each dataset shows its share of the samples and how over-represented it is, next to the effective samples per epoch. Over-representation compares the dataset\'s effective repeats with the job average, so equal repeats read 1.00× — including the multi-resolution case, where three resolutions at 1 repeat each contribute three times the image count.',
+      'A "Dataset mix" table closes the list: number, name, items, effective samples, share and over-representation per dataset, with totals. Resolutions are summed into one row; the per-dataset card is where the split stays visible. Regularization datasets are scored within their own stream, because they come from a separate loader on alternating steps.',
+      'A "Per-resolution repeats" toggle replaces the field that moved columns. Off, there is one Repeats field for every resolution; on, a table lists the checked resolutions with a count each, sorted by resolution rather than by the order you ticked them. Turning it off keeps the highest value, so volume never drops silently and the count stays an integer.',
+      'Timestep, Loss and Auxiliary Loss overrides collapse to a header with a one-line status ("inherit · linear", "pseudo_huber · bands 2", "3 overrides"). A template or an imported config opens what it sets, and an audit issue opens its own group so Jump shows the field. Collapsing no longer clears the overrides; each group has an explicit Inherit All.',
+      'Loss Split moved from the auxiliary-loss group to the Loss group, where it belongs, and its audit issues follow it.',
+      'An empty resolution list is now an error instead of a dataset the trainer would silently drop.',
+    ],
+    date: '2026-11-18',
+    kind: 'improvement',
+    area: 'datasets',
+    commits: ['0d84ae01'],
+    where: [
+      { label: 'Job → Datasets → per-dataset stats → Share / Over-represented', href: '/jobs/new' },
+      { label: 'Job → Datasets → Resolutions → Per-resolution repeats', href: '/jobs/new' },
+      { label: 'Job → Datasets → Dataset mix (end of the list)', href: '/jobs/new' },
+    ],
+    configKeys: ['datasets[].num_repeats', 'datasets[].resolution', 'datasets[].loss_split'],
+  },
+  {
     id: 'dataset-loss-type',
     title: 'A dataset can pick its own loss type',
     summary:
@@ -21,7 +45,7 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
     area: 'losses',
     commits: ['a42803cb', 'd868496a', 'd2476acf', 'f291ac55'],
     where: [
-      { label: 'Job → dataset card → Auxiliary Loss Overrides → Loss Type', href: '/jobs/new' },
+      { label: 'Job → dataset card → Loss Overrides → Loss Type', href: '/jobs/new' },
       { label: 'Training → Loss Type (job default)', href: '/jobs/new' },
     ],
     configKeys: ['datasets[].loss_type', 'train.loss_type', 'datasets[].loss_highpass_bands'],
