@@ -1467,6 +1467,33 @@ export function auditJobConfig({ config, arch }: AuditContext): AuditIssue[] {
     });
   }
 
+  // EMA window against the run length. This is the one part of the EMA hint in
+  // the form that needs no dataset stats, so the audit can carry it too: a
+  // window beyond ~2% of the run means the artifact trails the live weights by
+  // enough to be visible. The form hint shows the same number in steps.
+  if (train?.ema_config?.use_ema) {
+    const decay = asNumber((train.ema_config as any).ema_decay);
+    const steps = asNumber((train as any).steps);
+    if (decay !== null && decay > 0 && decay < 1 && steps !== null && steps > 0) {
+      const windowSteps = 1 / (1 - decay);
+      const share = windowSteps / steps;
+      if (share > 0.02) {
+        const suggested = Math.round(Math.min(1 - 1 / (0.01 * steps), 0.9995) * 1000) / 1000;
+        add({
+          id: 'train.ema_config.window',
+          path: 'train.ema_config',
+          severity: 'warning',
+          section: 'Training',
+          target: 'training',
+          title: 'EMA window is long for this run',
+          message: `ema_decay ${decay} averages the last ~${Math.round(windowSteps).toLocaleString()} steps — about ${Math.round(
+            share * 100,
+          )}% of this ${steps}-step run — so the saved file trails the live weights by that much. Something near ${suggested} puts the window at ~1%.`,
+        });
+      }
+    }
+  }
+
   // Stable ordering: errors first, then warnings, then info.
   const order: Record<AuditSeverity, number> = { error: 0, warning: 1, info: 2 };
   return issues.sort((a, b) => order[a.severity] - order[b.severity] || a.section.localeCompare(b.section));

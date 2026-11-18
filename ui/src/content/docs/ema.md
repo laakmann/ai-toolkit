@@ -42,6 +42,32 @@ The whole parameter has three consequences, and they are all functions of the sa
 
 So the artifact is not "the model at this step". It is **a weighted average of the recent path**, sitting roughly `lag` steps behind the live weights. That is the entire trade: more decay buys cleaner weights and pays for them with staleness.
 
+## Doing the arithmetic
+
+Everything above is one division. For a run of `steps` optimizer steps over a training stream of `sum(items × repeats)` samples:
+
+```
+window (steps)  = 1 / (1 - decay)
+lag (steps)     = decay / (1 - decay)          ≈ window
+noise variance  = (1 - decay) / (1 + decay)
+images          = window × batch_size × gradient_accumulation
+steps/epoch     = sum(items × repeats) / (batch_size × gradient_accumulation)   ×2 when a reg dataset is set
+```
+
+The decay that puts the window at 1% of the run is `1 - 1 / (0.01 × steps)`, which is worth remembering as a table because it is the whole recommendation:
+
+| steps | decay for a 1% window |
+| --- | --- |
+| 1,000 | 0.9 |
+| 5,000 | 0.98 |
+| 10,000 | 0.99 |
+| 40,000 | 0.998 |
+| 100,000 | 0.999 |
+
+The job form prints these numbers under the decay field — window in steps, share of the run, images covered, and share of an epoch — and warns when the window passes 2% of the run. Treat the epoch figure as approximate: a reg dataset means only every other step draws from training (so an epoch takes twice the steps), fractional repeats draw with replacement, bucket padding adds a few per cent of batches, and per-dataset batch sizes only exist when pooling is off.
+
+The 1–2% band is a **lag budget**, not a law. It matters most mid-run at full learning rate, where every step of lag is real progress. Near the end of a cosine schedule the live weights have almost stopped moving, so a long window costs nearly nothing there and still removes the end-of-run jitter.
+
 ## First principles: a low-pass filter
 
 ### Noise goes down

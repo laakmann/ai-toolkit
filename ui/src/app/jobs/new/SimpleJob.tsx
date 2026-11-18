@@ -39,6 +39,8 @@ import { IoFlaskSharp } from 'react-icons/io5';
 import { isMac } from '@/helpers/basic';
 import type { DatasetStats } from '@/hooks/useDatasetStats';
 import { formatRepeats, repeatValues, sortedResolutionRepeats } from '@/utils/datasetRepeats';
+import { emaWindow } from '@/utils/emaWindow';
+import EmaWindowHint from '@/components/EmaWindowHint';
 import useDatasetMix from '@/hooks/useDatasetMix';
 
 type Props = {
@@ -110,6 +112,26 @@ export default function SimpleJob({
     jobConfig.config.process[0].datasets || [],
     datasetStatsByPath,
   );
+
+  // Window / lag / epoch maths for the EMA hint. Drawn from the same mix rows
+  // the dataset cards use, so "an epoch" here agrees with the Dataset mix table.
+  const emaWindowInfo = useMemo(() => {
+    const trainCfg = jobConfig.config.process[0].train;
+    if (!trainCfg.ema_config?.use_ema) return null;
+    const drawsPerEpoch = datasetMixRows.reduce(
+      (sum, row) => (row.isReg ? sum : sum + (row.mix?.effective ?? 0)),
+      0,
+    );
+    const hasReg = datasetMixRows.some(row => row.isReg && (row.mix?.effective ?? 0) > 0);
+    return emaWindow({
+      decay: Number(trainCfg.ema_config.ema_decay),
+      steps: trainCfg.steps,
+      batchSize: trainCfg.batch_size,
+      gradientAccumulation: trainCfg.gradient_accumulation,
+      drawsPerEpoch: drawsPerEpoch > 0 ? drawsPerEpoch : null,
+      hasReg,
+    });
+  }, [jobConfig, datasetMixRows]);
 
   const taggedSampleArr: Record<string, any>[] | null = useMemo(() => {
     if (!modelArch) return null;
@@ -947,14 +969,24 @@ export default function SimpleJob({
                   />
                 </FormGroup>
                 {jobConfig.config.process[0].train.ema_config?.use_ema && (
-                  <NumberInput
-                    label="EMA Decay"
-                    className="pt-2"
-                    value={jobConfig.config.process[0].train.ema_config?.ema_decay as number}
-                    onChange={value => setJobConfig(value, 'config.process[0].train.ema_config.ema_decay')}
-                    placeholder="eg. 0.99"
-                    min={0}
-                  />
+                  <>
+                    <NumberInput
+                      label="EMA Decay"
+                      className="pt-2"
+                      value={jobConfig.config.process[0].train.ema_config?.ema_decay as number}
+                      onChange={value => setJobConfig(value, 'config.process[0].train.ema_config.ema_decay')}
+                      placeholder="eg. 0.99"
+                      min={0}
+                    />
+                    {emaWindowInfo && (
+                      <EmaWindowHint
+                        info={emaWindowInfo}
+                        onUseRecommended={value =>
+                          setJobConfig(value, 'config.process[0].train.ema_config.ema_decay')
+                        }
+                      />
+                    )}
+                  </>
                 )}
 
                 {!isLlmModel && (

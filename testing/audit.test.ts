@@ -728,3 +728,31 @@ test('mixed loss types only warn when one batch can hold both', () => {
   const tiny = build({ batch_size: 2, pool_datasets: true, loss_pseudo_huber_delta: 0.01 });
   assert.equal(tiny.find(item => item.id === 'train.loss_mixed_types.magnitude')?.severity, 'warning');
 });
+
+test('an EMA window past 2% of the run is warned about', () => {
+  const withEma = (decay: number, steps: number) =>
+    auditJobConfig({
+      config: baseConfig({ train: { steps, ema_config: { use_ema: true, ema_decay: decay } } }),
+      arch,
+    }).find(item => item.id === 'train.ema_config.window');
+
+  // 0.99 averages 100 steps, which is 10% of a 1k run
+  const issue = withEma(0.99, 1000);
+  assert.ok(issue);
+  assert.equal(issue?.severity, 'warning');
+  assert.match(issue?.message ?? '', /10%/);
+  assert.match(issue?.message ?? '', /0\.99/);
+
+  // the same decay on a 10k run is 1%: inside the band
+  assert.equal(withEma(0.99, 10000), undefined);
+  // an invalid decay is the form's problem, not the audit's
+  assert.equal(withEma(1, 1000), undefined);
+  // EMA off means no window at all
+  assert.equal(
+    auditJobConfig({
+      config: baseConfig({ train: { steps: 1000, ema_config: { use_ema: false, ema_decay: 0.99 } } }),
+      arch,
+    }).find(item => item.id === 'train.ema_config.window'),
+    undefined,
+  );
+});
