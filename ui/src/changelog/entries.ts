@@ -4,6 +4,28 @@ export const CHANGELOG_REPO_URL = 'https://github.com/laakmann/ai-toolkit';
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    id: 'ema-window-hint',
+    title: 'EMA decay now says what it averages over',
+    summary:
+      '`ema_decay` is a unitless number that trades two things against each other — a longer window smooths more noise and lags further behind the live weights — and neither was visible from the field. The EMA section now does the arithmetic as you type.',
+    bullets: [
+      'Under the decay input: window in optimizer steps, share of the run, images covered, and share of an epoch. An epoch is derived from the same items × repeats the Dataset mix table uses, doubled when a reg dataset means only every other step draws from training.',
+      'Past ~2% of the run the line turns amber, says roughly how far the artifact trails, and offers the decay that would put the window at 1% — rounded to something a person would type, one click to apply.',
+      'The audit panel carries the same 2% check, so a long window shows up in the issue count without opening the hint.',
+      'The EMA article in Documents has a new "Doing the arithmetic" section: the five formulas, a decay-vs-run-length table, and why the epoch figure is approximate (reg alternation, fractional repeats, bucket padding).',
+    ],
+    date: '2026-11-18',
+    kind: 'feature',
+    area: 'training',
+    commits: ['be23030a'],
+    where: [
+      { label: 'New Job → Training → EMA → EMA Decay', href: '/jobs/new' },
+      { label: 'New Job → audit panel', href: '/jobs/new' },
+      { label: 'Docs → EMA', href: '/docs?a=ema' },
+    ],
+    configKeys: ['train.ema_config.ema_decay'],
+  },
+  {
     id: 'documents-tab',
     title: 'A Documents tab, and a real explanation of EMA',
     summary:

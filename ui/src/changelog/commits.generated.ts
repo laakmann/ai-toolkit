@@ -5,12 +5,14 @@ import type { ChangelogCommit, ChangelogRange } from './types';
 export const CHANGELOG_BASE: ChangelogRange = {
   baseCommit: "4a7f28532ed6fe81d9f8c00718878bb3b8739015",
   baseVersion: "0.13.42",
-  headCommit: "0daf903e16f622a42a31ee4242f5bff5ddd6d3ce",
+  headCommit: "be23030a0b3c576279efb0edcf0e4927916bd88d",
   branch: "test",
   generatedAt: "2026-11-18",
 };
 
 export const CHANGELOG_COMMITS: ChangelogCommit[] = [
+  { hash: "be23030a0b3c576279efb0edcf0e4927916bd88d", shortHash: "be23030a", date: "2026-11-18", type: "feat", scope: "ui", subject: "show what an EMA decay actually averages over" },
+  { hash: "752d22bdffafe066cd54484d1b8588bf9a43e592", shortHash: "752d22bd", date: "2026-11-18", type: "chore", scope: "changelog", subject: "regenerate the commit appendix" },
   { hash: "0daf903e16f622a42a31ee4242f5bff5ddd6d3ce", shortHash: "0daf903e", date: "2026-11-18", type: "docs", scope: "ui", subject: "correct what a resume does to the EMA average" },
   { hash: "16b3043c60484e04b441fce9a89271121a280f5c", shortHash: "16b3043c", date: "2026-11-18", type: "chore", scope: "changelog", subject: "note the Documents tab" },
   { hash: "de55e1c5352ff4369638830ecb43df546a23aabd", shortHash: "de55e1c5", date: "2026-11-18", type: "feat", scope: "ui", subject: "Documents tab backed by markdown files in the repo" },
