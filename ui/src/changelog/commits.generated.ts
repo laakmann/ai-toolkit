@@ -5,12 +5,15 @@ import type { ChangelogCommit, ChangelogRange } from './types';
 export const CHANGELOG_BASE: ChangelogRange = {
   baseCommit: "4a7f28532ed6fe81d9f8c00718878bb3b8739015",
   baseVersion: "0.13.42",
-  headCommit: "d2476acf1f1f8b4ea950c35d77d1ead0e38cf179",
+  headCommit: "f291ac551e1842f40c071b50d278726fa75e29d1",
   branch: "test",
   generatedAt: "2026-11-18",
 };
 
 export const CHANGELOG_COMMITS: ChangelogCommit[] = [
+  { hash: "f291ac551e1842f40c071b50d278726fa75e29d1", shortHash: "f291ac55", date: "2026-11-18", type: "fix", scope: "ui", subject: "do not recommend a lever a mixed batch averages away" },
+  { hash: "ba7da348df8a4a6ab10cfb25a2d6752451c6fd3e", shortHash: "ba7da348", date: "2026-11-18", type: "docs", scope: "training", subject: "note the per-sample loss knobs in the seed recipe" },
+  { hash: "15ae7a044ae1a8aebb192a7ef998e79c30893c43", shortHash: "15ae7a04", date: "2026-11-18", type: "chore", scope: "changelog", subject: "note per-dataset loss types" },
   { hash: "d2476acf1f1f8b4ea950c35d77d1ead0e38cf179", shortHash: "d2476acf", date: "2026-11-18", type: "feat", scope: "ui", subject: "dataset loss type field and audit rules" },
   { hash: "d868496a8512b9668e79fb14a00e96b5cde3e9ba", shortHash: "d868496a", date: "2026-11-18", type: "fix", scope: "training", subject: "log real per-dataset loss values" },
   { hash: "a42803cbb0afeed873a6010913d55d9496f7e8db", shortHash: "a42803cb", date: "2026-11-18", type: "feat", scope: "training", subject: "per-dataset loss type" },

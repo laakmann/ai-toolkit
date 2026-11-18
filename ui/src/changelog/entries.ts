@@ -19,7 +19,7 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
     date: '2026-11-18',
     kind: 'feature',
     area: 'losses',
-    commits: ['a42803cb', 'd868496a', 'd2476acf'],
+    commits: ['a42803cb', 'd868496a', 'd2476acf', 'f291ac55'],
     where: [
       { label: 'Job → dataset card → Auxiliary Loss Overrides → Loss Type', href: '/jobs/new' },
       { label: 'Training → Loss Type (job default)', href: '/jobs/new' },
