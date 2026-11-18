@@ -527,7 +527,7 @@ export function auditJobConfig({ config, arch }: AuditContext): AuditIssue[] {
         path: `datasets[${index}].loss_type`,
         severity: 'error',
         section: label,
-        target: `dataset-${index}-aux`,
+        target: `dataset-${index}-loss`,
         title: batchOnly ? 'Loss type needs the whole batch' : 'Unknown dataset loss type',
         message: batchOnly
           ? `"${value}" is computed from the whole batch, so it cannot be set per dataset. Use it as the job's Loss Type, ` +
@@ -549,7 +549,7 @@ export function auditJobConfig({ config, arch }: AuditContext): AuditIssue[] {
           path: `datasets[${index}].loss_type`,
           severity: 'error',
           section: label,
-          target: `dataset-${index}-aux`,
+          target: `dataset-${index}-loss`,
           title: 'Loss type is not applied here',
           message: `This dataset sets Loss Type, but ${bypass}. The per-dataset choice only reaches the standard diffusion loss.`,
         });
@@ -562,7 +562,7 @@ export function auditJobConfig({ config, arch }: AuditContext): AuditIssue[] {
         path: `datasets[${index}].loss_highpass_bands`,
         severity: 'error',
         section: label,
-        target: `dataset-${index}-aux`,
+        target: `dataset-${index}-loss`,
         title: 'Invalid high-pass band count',
         message: 'High-pass bands must be between 0 (normal loss) and 4.',
       });
@@ -574,7 +574,7 @@ export function auditJobConfig({ config, arch }: AuditContext): AuditIssue[] {
         path: `datasets[${index}].loss_highpass_bands`,
         severity: 'error',
         section: label,
-        target: `dataset-${index}-aux`,
+        target: `dataset-${index}-loss`,
         title: 'High-pass loss needs MSE',
         message:
           `This dataset resolves to Loss Type "${datasetLossType}" with High-Pass Bands ${effectiveHighpass}${inherited}. ` +
@@ -931,7 +931,7 @@ export function auditJobConfig({ config, arch }: AuditContext): AuditIssue[] {
         path: `datasets[${index}].loss_split`,
         severity: 'warning',
         section: label,
-        target,
+        target: `dataset-${index}-loss`,
         title: 'Loss split is unused',
         message: 'loss_split only has an effect when a depth consistency loss weight is active.',
       });
@@ -1294,6 +1294,20 @@ export function auditJobConfig({ config, arch }: AuditContext): AuditIssue[] {
   // ---------------------------------------------------------
   datasets.forEach((dataset, index) => {
     const label = datasetLabel(dataset, index);
+    // The trainer expands a resolution list into one dataset per entry, so an
+    // empty list silently drops the folder from the run.
+    if (Array.isArray(dataset.resolution) && dataset.resolution.length === 0) {
+      add({
+        id: `dataset.${index}.resolution.empty`,
+        path: `datasets[${index}].resolution`,
+        severity: 'error',
+        section: label,
+        target: `dataset-${index}`,
+        title: 'No resolutions selected',
+        message:
+          'This dataset has an empty resolution list, so the trainer would create no dataset from it. Select at least one resolution.',
+      });
+    }
     if (hasValue(dataset, 'num_repeats')) {
       const rawRepeats = (dataset as any).num_repeats;
       const rawResolution = (dataset as any).resolution;

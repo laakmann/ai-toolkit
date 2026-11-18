@@ -235,6 +235,15 @@ test('num repeats list entries must be positive', () => {
   assert.ok(issues.some(issue => issue.id.includes('num_repeats.invalid') && issue.severity === 'error'));
 });
 
+test('an empty resolution list is an error', () => {
+  // the resolution table toggle makes it easy to untick the last box; the
+  // trainer would silently build no dataset from the folder
+  const issues = auditJobConfig({ config: baseConfig({ dataset: { resolution: [] } }), arch });
+  const issue = issues.find(item => item.id === 'dataset.0.resolution.empty');
+  assert.ok(issue);
+  assert.equal(issue?.severity, 'error');
+});
+
 test('augmentation restoration warns when no dataset has augmentations', () => {
   const issues = auditJobConfig({
     config: baseConfig({ train: { augmentation_restoration_loss_weight: 0.2 } }),

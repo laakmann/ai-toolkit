@@ -385,12 +385,18 @@ const docs: { [key: string]: ConfigDoc } = {
         remain eligible and none are dropped. The value must be greater than zero.
         <br />
         <br />
-        In a YAML config you can also pass a list to give each resolution its own repeat count. The list is paired
-        one-to-one with the resolution list, in the same order. For example, resolution{' '}
-        <code>{'[512, 768, 1024]'}</code> with num_repeats <code>{'[4, 2, 1]'}</code> samples 512 four times, 768
-        twice, and 1024 once. The list length must equal the number of resolutions, and every entry must be greater
-        than zero. Each resolution becomes its own dataset, so per-resolution repeats multiply the total samples per
-        epoch; adjust <code>train.steps</code> accordingly.
+        <strong>Per-resolution repeats</strong> gives each checked resolution its own count. This matters because
+        every resolution becomes its own copy of the dataset: with 512, 768 and 1024 checked at 1 repeat each, every
+        image is sampled three times per epoch. Use lower values on the smaller resolutions to decide how much of the
+        dataset is spent at each size. Turning the toggle back off collapses the list to a single value, keeping the
+        highest one so training volume never drops silently.
+        <br />
+        <br />
+        In a YAML config you can pass the list directly instead of using the toggle. The list is paired one-to-one
+        with the resolution list, in the same order. For example, resolution <code>{'[512, 768, 1024]'}</code> with
+        num_repeats <code>{'[4, 2, 1]'}</code> samples 512 four times, 768 twice, and 1024 once. The list length must
+        equal the number of resolutions, and every entry must be greater than zero. Adjust <code>train.steps</code>
+        for the added samples per epoch.
       </>
     ),
   },

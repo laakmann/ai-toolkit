@@ -2,10 +2,9 @@
 
 import { useEffect, useMemo, useRef, useState } from 'react';
 import classNames from 'classnames';
-import { ArrowDown, ArrowUp, ChevronDown, CircleHelp, Code2, Plus, Trash2 } from 'lucide-react';
+import { ArrowDown, ArrowUp, Code2, Plus, Trash2 } from 'lucide-react';
 import { Checkbox, NumberInput, SelectInput, TextAreaInput } from '@/components/formInputs';
-import { getDoc } from '@/docs';
-import { openDoc } from '@/components/DocModal';
+import CollapsibleSection from '@/components/CollapsibleSection';
 import type { GroupedSelectOption } from '@/types';
 import {
   AUGMENTATION_METHODS,
@@ -240,7 +239,6 @@ export default function DatasetAugmentationsSection({
   const [rawText, setRawText] = useState('');
   const [rawError, setRawError] = useState<string | null>(null);
   const previousCount = useRef(entries.length);
-  const doc = getDoc(AUGMENTATION_DOC_KEY);
 
   // Open automatically when a config with augmentations is imported or loaded
   // after mount, but never reopen a section the user deliberately collapsed.
@@ -300,174 +298,151 @@ export default function DatasetAugmentationsSection({
   };
 
   return (
-    <div className="rounded border border-gray-800 bg-gray-950/40">
-      <div className="flex items-center justify-between gap-2 pr-2">
-        <button
-          type="button"
-          onClick={() => setOpen(current => !current)}
-          className="flex min-w-0 flex-1 items-center gap-2 px-2 py-1.5 text-left"
-        >
-          <ChevronDown
-            className={classNames('h-3.5 w-3.5 shrink-0 text-gray-500 transition-transform', {
-              '-rotate-90': !open,
-            })}
-          />
-          <span className="truncate text-xs text-gray-300">Augmentations</span>
-        </button>
-        {doc && (
-          <button
-            type="button"
-            onClick={() => openDoc(doc)}
-            className="shrink-0 text-gray-500 hover:text-gray-300"
-            title="About dataset augmentations"
-          >
-            <CircleHelp className="h-3.5 w-3.5" />
-          </button>
-        )}
-        <span className={classNames('shrink-0 text-[10px]', entries.length > 0 ? 'text-emerald-400' : 'text-gray-600')}>
-          {entries.length > 0 ? `${entries.length} transform${entries.length === 1 ? '' : 's'}` : 'off'}
-        </span>
-      </div>
-
-      {open && (
-        <div className="border-t border-gray-800 px-2 pb-2 pt-2">
-          {rawMode ? (
-            <div>
-              <div className="font-mono">
-                <TextAreaInput
-                  label="Augmentations (YAML or JSON)"
-                  rows={10}
-                  value={rawText}
-                  disabled={disabled}
-                  onChange={value => {
-                    setRawText(value);
-                    if (rawError) setRawError(null);
-                  }}
-                />
-              </div>
-              {rawError && <div className="mt-1 text-[11px] text-rose-400">{rawError}</div>}
-              <div className="mt-2 flex gap-2">
-                <button
-                  type="button"
-                  onClick={applyRawEditor}
-                  disabled={disabled}
-                  className="rounded bg-sky-600 px-2 py-1 text-[11px] text-white hover:bg-sky-500 disabled:opacity-40"
-                >
-                  Apply
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setRawMode(false);
-                    setRawError(null);
-                  }}
-                  disabled={disabled}
-                  className="rounded border border-gray-700 px-2 py-1 text-[11px] text-gray-400 hover:bg-gray-800 disabled:opacity-40"
-                >
-                  Cancel
-                </button>
-              </div>
-            </div>
-          ) : (
-            <>
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={addTransform}
-                  disabled={disabled}
-                  className="flex items-center gap-1 rounded border border-gray-700 px-2 py-1 text-[11px] text-gray-300 hover:bg-gray-800 disabled:opacity-40"
-                >
-                  <Plus className="h-3.5 w-3.5" />
-                  Add transform
-                </button>
-                <span className="text-[10px] text-gray-500">Presets:</span>
-                {AUGMENTATION_PRESETS.map(preset => (
-                  <button
-                    key={preset.key}
-                    type="button"
-                    onClick={() => addPreset(preset)}
-                    disabled={disabled}
-                    className="rounded border border-gray-700 px-2 py-1 text-[11px] text-gray-300 hover:bg-gray-800 disabled:opacity-40"
-                    title={preset.description}
-                  >
-                    + {preset.label}
-                  </button>
-                ))}
-                <button
-                  type="button"
-                  onClick={openRawEditor}
-                  disabled={disabled}
-                  className="ml-auto flex items-center gap-1 rounded border border-gray-700 px-2 py-1 text-[11px] text-gray-300 hover:bg-gray-800 disabled:opacity-40"
-                >
-                  <Code2 className="h-3.5 w-3.5" />
-                  Edit YAML / JSON
-                </button>
-              </div>
-
-              <div className="mt-2 space-y-2">
-                {entries.map((entry, index) => (
-                  <AugmentationRow
-                    key={`${index}-${entry.method}`}
-                    entry={entry}
-                    index={index}
-                    count={entries.length}
-                    disabled={disabled}
-                    onChange={updated => updateEntry(index, updated)}
-                    onRemove={() => removeEntry(index)}
-                    onMove={direction => moveEntry(index, direction)}
-                  />
-                ))}
-              </div>
-
-              {entries.length === 0 && (
-                <div className="mt-2 text-[11px] text-gray-500">
-                  No augmentations. Add a transform, apply a preset, or paste an existing list in the raw editor.
-                </div>
-              )}
-
-              {entries.length > 0 && (
-                <p className="mt-2 text-[11px] text-gray-500">
-                  Pair degradations with <span className="text-gray-300">Augmentation Restoration</span> in Auxiliary
-                  Losses so the model learns to remove them instead of reproducing them. Avoid geometric transforms
-                  when using that loss.
-                </p>
-              )}
-
-              {onShuffleChange && entries.length > 0 && (
-                <div className="mt-2">
-                  <Checkbox
-                    label="Shuffle transform order each batch"
-                    checked={!!shuffle}
-                    disabled={disabled}
-                    onChange={onShuffleChange}
-                  />
-                </div>
-              )}
-
-              {cachingEnabled && entries.length > 0 && (
-                <div className="mt-2 text-[11px] text-amber-400">
-                  Latent caching is disabled while augmentations are enabled.
-                </div>
-              )}
-
-              {validation.errors.length > 0 && (
-                <div className="mt-2 space-y-1 rounded border border-rose-900/60 bg-rose-950/30 px-2 py-1.5 text-[11px] text-rose-300">
-                  {validation.errors.map((error, index) => (
-                    <div key={index}>{error}</div>
-                  ))}
-                </div>
-              )}
-              {validation.warnings.length > 0 && (
-                <div className="mt-2 space-y-1 rounded border border-amber-900/60 bg-amber-950/30 px-2 py-1.5 text-[11px] text-amber-300">
-                  {validation.warnings.map((warning, index) => (
-                    <div key={index}>{warning}</div>
-                  ))}
-                </div>
-              )}
-            </>
-          )}
+    <CollapsibleSection
+      title="Augmentations"
+      docKey={AUGMENTATION_DOC_KEY}
+      open={open}
+      onOpenChange={setOpen}
+      status={{
+        text: entries.length > 0 ? `${entries.length} transform${entries.length === 1 ? '' : 's'}` : 'off',
+        tone: entries.length > 0 ? 'active' : 'off',
+      }}
+    >
+      {rawMode ? (
+        <div>
+          <div className="font-mono">
+            <TextAreaInput
+              label="Augmentations (YAML or JSON)"
+              rows={10}
+              value={rawText}
+              disabled={disabled}
+              onChange={value => {
+                setRawText(value);
+                if (rawError) setRawError(null);
+              }}
+            />
+          </div>
+          {rawError && <div className="mt-1 text-[11px] text-rose-400">{rawError}</div>}
+          <div className="mt-2 flex gap-2">
+            <button
+              type="button"
+              onClick={applyRawEditor}
+              disabled={disabled}
+              className="rounded bg-sky-600 px-2 py-1 text-[11px] text-white hover:bg-sky-500 disabled:opacity-40"
+            >
+              Apply
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setRawMode(false);
+                setRawError(null);
+              }}
+              disabled={disabled}
+              className="rounded border border-gray-700 px-2 py-1 text-[11px] text-gray-400 hover:bg-gray-800 disabled:opacity-40"
+            >
+              Cancel
+            </button>
+          </div>
         </div>
+      ) : (
+        <>
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={addTransform}
+              disabled={disabled}
+              className="flex items-center gap-1 rounded border border-gray-700 px-2 py-1 text-[11px] text-gray-300 hover:bg-gray-800 disabled:opacity-40"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Add transform
+            </button>
+            <span className="text-[10px] text-gray-500">Presets:</span>
+            {AUGMENTATION_PRESETS.map(preset => (
+              <button
+                key={preset.key}
+                type="button"
+                onClick={() => addPreset(preset)}
+                disabled={disabled}
+                className="rounded border border-gray-700 px-2 py-1 text-[11px] text-gray-300 hover:bg-gray-800 disabled:opacity-40"
+                title={preset.description}
+              >
+                + {preset.label}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={openRawEditor}
+              disabled={disabled}
+              className="ml-auto flex items-center gap-1 rounded border border-gray-700 px-2 py-1 text-[11px] text-gray-300 hover:bg-gray-800 disabled:opacity-40"
+            >
+              <Code2 className="h-3.5 w-3.5" />
+              Edit YAML / JSON
+            </button>
+          </div>
+
+          <div className="mt-2 space-y-2">
+            {entries.map((entry, index) => (
+              <AugmentationRow
+                key={`${index}-${entry.method}`}
+                entry={entry}
+                index={index}
+                count={entries.length}
+                disabled={disabled}
+                onChange={updated => updateEntry(index, updated)}
+                onRemove={() => removeEntry(index)}
+                onMove={direction => moveEntry(index, direction)}
+              />
+            ))}
+          </div>
+
+          {entries.length === 0 && (
+            <div className="mt-2 text-[11px] text-gray-500">
+              No augmentations. Add a transform, apply a preset, or paste an existing list in the raw editor.
+            </div>
+          )}
+
+          {entries.length > 0 && (
+            <p className="mt-2 text-[11px] text-gray-500">
+              Pair degradations with <span className="text-gray-300">Augmentation Restoration</span> in Auxiliary
+              Losses so the model learns to remove them instead of reproducing them. Avoid geometric transforms
+              when using that loss.
+            </p>
+          )}
+
+          {onShuffleChange && entries.length > 0 && (
+            <div className="mt-2">
+              <Checkbox
+                label="Shuffle transform order each batch"
+                checked={!!shuffle}
+                disabled={disabled}
+                onChange={onShuffleChange}
+              />
+            </div>
+          )}
+
+          {cachingEnabled && entries.length > 0 && (
+            <div className="mt-2 text-[11px] text-amber-400">
+              Latent caching is disabled while augmentations are enabled.
+            </div>
+          )}
+
+          {validation.errors.length > 0 && (
+            <div className="mt-2 space-y-1 rounded border border-rose-900/60 bg-rose-950/30 px-2 py-1.5 text-[11px] text-rose-300">
+              {validation.errors.map((error, index) => (
+                <div key={index}>{error}</div>
+              ))}
+            </div>
+          )}
+          {validation.warnings.length > 0 && (
+            <div className="mt-2 space-y-1 rounded border border-amber-900/60 bg-amber-950/30 px-2 py-1.5 text-[11px] text-amber-300">
+              {validation.warnings.map((warning, index) => (
+                <div key={index}>{warning}</div>
+              ))}
+            </div>
+          )}
+        </>
       )}
-    </div>
+    </CollapsibleSection>
   );
 }

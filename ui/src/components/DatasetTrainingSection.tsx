@@ -6,6 +6,7 @@ import classNames from 'classnames';
 import { Checkbox, FormGroup, NumberInput, SelectInput } from '@/components/formInputs';
 import TimestepWeightsInput from '@/components/TimestepWeightsInput';
 import DatasetAugmentationsSection from '@/components/DatasetAugmentationsSection';
+import CollapsibleSection from '@/components/CollapsibleSection';
 import {
   DATASET_LOSS_TYPE_OPTIONS,
   FIXED_STEP_TIMESTEP_TYPES,
@@ -118,12 +119,70 @@ const AUX_LOSSES: AuxLossRule[] = [
   },
 ];
 
+// Timestep overrides: everything the trainer reads from the dataset instead of
+// the train block. A fixed-step timestep type makes the range and bias unused,
+// which is what the amber status is for.
+const TIMESTEP_KEYS: Array<keyof DatasetConfig> = [
+  'timestep_type',
+  'min_denoising_steps',
+  'max_denoising_steps',
+  'content_or_style',
+  'timestep_weights',
+];
+
+// The residual-loss overrides that are not per-loss weights.
+const LOSS_KEYS: Array<keyof DatasetConfig> = ['loss_type', 'loss_highpass_bands', 'loss_split'];
+
+const AUX_EXTRA_KEYS: Array<keyof DatasetConfig> = [
+  'face_suppression_weight',
+  'face_suppression_expand',
+  'face_suppression_soft',
+  'perceptual_restrict_to_body',
+  'reg_consistency_multiplier',
+];
+
+const AUX_KEYS: Array<keyof DatasetConfig> = [
+  ...AUX_LOSSES.flatMap(rule =>
+    [rule.weightKey, rule.minKey, rule.maxKey, rule.minCosKey].filter(
+      (key): key is keyof DatasetConfig => key !== undefined,
+    ),
+  ),
+  ...AUX_EXTRA_KEYS,
+];
+
 const isDefined = (value: unknown) => value !== undefined && value !== null && value !== '';
+// An empty timestep_weights array is "not set", not an override.
+const isSet = (value: unknown) => (Array.isArray(value) ? value.length > 0 : isDefined(value));
+
 const toNumber = (value: unknown): number | null => {
   if (typeof value === 'number' && Number.isFinite(value)) return value;
   if (typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value))) return Number(value);
   return null;
 };
+
+function InheritAllButton({
+  onClick,
+  disabled,
+  className,
+}: {
+  onClick: () => void;
+  disabled?: boolean;
+  className?: string;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      className={classNames(
+        'rounded border border-gray-700 px-2 py-1 text-[10px] text-gray-400 hover:bg-gray-800 disabled:opacity-40',
+        className,
+      )}
+    >
+      Inherit all
+    </button>
+  );
+}
 
 function AuxLossRow({
   dataset,
@@ -216,14 +275,11 @@ function AuxLossRow({
               onChange={value => setDataset(rule.minCosKey!, value === null ? undefined : value)}
             />
           )}
-          <button
-            type="button"
+          <InheritAllButton
             onClick={clear}
             disabled={disabled}
-            className="col-span-2 self-end rounded border border-gray-700 px-2 py-1 text-[10px] text-gray-400 hover:bg-gray-800 disabled:opacity-40 md:col-span-1"
-          >
-            Inherit all
-          </button>
+            className="col-span-2 self-end md:col-span-1"
+          />
         </div>
       )}
     </div>
@@ -252,16 +308,16 @@ export default function DatasetTrainingSection({
   const setDataset = (key: keyof DatasetConfig, value: unknown) => {
     setJobConfig(value, `config.process[0].datasets[${index}].${String(key)}`);
   };
+  const clearKeys = (keys: Array<keyof DatasetConfig>) => {
+    for (const key of keys) setDataset(key, undefined);
+  };
 
-  const hasTimestepOverride = [
-    dataset.timestep_type,
-    dataset.min_denoising_steps,
-    dataset.max_denoising_steps,
-    dataset.content_or_style,
-    dataset.timestep_weights,
-  ].some(isDefined);
-  const [showOverrides, setShowOverrides] = useState(hasTimestepOverride);
-  const overridesActive = showOverrides || hasTimestepOverride;
+  // Open state is "the user's last choice, else what the config says". That
+  // keeps a group closed for an untouched dataset while still opening one that
+  // a template loaded with values, without pinning either forever.
+  const [manualTimestep, setManualTimestep] = useState<boolean | null>(null);
+  const [manualLoss, setManualLoss] = useState<boolean | null>(null);
+  const [manualAux, setManualAux] = useState<boolean | null>(null);
 
   const globalType = train.timestep_type || 'linear';
   const effectiveType = String(dataset.timestep_type || globalType);
@@ -291,123 +347,140 @@ export default function DatasetTrainingSection({
   };
 
   const timestepIssues = issues.filter(issue => issue.target === `dataset-${index}-timestep`);
+  const lossIssues = issues.filter(issue => issue.target === `dataset-${index}-loss`);
   const auxIssues = issues.filter(issue => issue.target === `dataset-${index}-aux`);
+
+  const timestepOverrides = TIMESTEP_KEYS.filter(key => isSet(dataset[key]));
+  const hasTimestepOverride = timestepOverrides.length > 0;
+
+  const lossOverrides = LOSS_KEYS.filter(key => isSet(dataset[key]));
+  const hasLossOverride = lossOverrides.length > 0;
+  const lossParts: string[] = [];
+  if (isSet(dataset.loss_type)) lossParts.push(String(dataset.loss_type));
+  if (isSet(dataset.loss_highpass_bands)) lossParts.push(`bands ${toNumber(dataset.loss_highpass_bands)}`);
+  if (isSet(dataset.loss_split)) lossParts.push(`split ${String(dataset.loss_split)}`);
+
+  const auxOverrides = AUX_KEYS.filter(key => isSet(dataset[key]));
+  const hasAuxOverride = auxOverrides.length > 0;
+  const activeAuxCount = AUX_LOSSES.filter(
+    rule => (toNumber(dataset[rule.weightKey]) ?? globalValueFor(rule) ?? 0) > 0,
+  ).length;
+
+  // Audit issues force a group open so Jump never lands on a collapsed panel.
+  const timestepOpen = manualTimestep ?? (hasTimestepOverride || timestepIssues.length > 0);
+  const lossOpen = manualLoss ?? (hasLossOverride || lossIssues.length > 0);
+  const auxOpen = manualAux ?? (hasAuxOverride || auxIssues.length > 0);
 
   const setTriState = (key: keyof DatasetConfig, value: string) => {
     setDataset(key, value === '' ? undefined : value === 'true');
   };
 
   return (
-    <div className="space-y-3 border-t border-gray-800 pt-3" data-audit-target={`dataset-${index}-timestep`}>
-      <FormGroup label="Timestep Overrides">
-        <Checkbox
-          label="Override global timestep settings"
-          checked={overridesActive}
-          disabled={disabled}
-          onChange={checked => {
-            setShowOverrides(checked);
-            if (!checked) {
-              setDataset('timestep_type', undefined);
-              setDataset('min_denoising_steps', undefined);
-              setDataset('max_denoising_steps', undefined);
-              setDataset('content_or_style', undefined);
-              setDataset('timestep_weights', undefined);
-            }
-          }}
-        />
-      </FormGroup>
-
-      <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
-        <SelectInput
-          label="Timestep Type"
-          docKey="train.timestep_type"
-          value={String(dataset.timestep_type || '')}
-          disabled={disabled || !overridesActive}
-          options={[
-            {
-              value: '',
-              label: `Inherit global (${globalType})`,
-            },
-            ...TIMESTEP_TYPE_OPTIONS,
-          ]}
-          onChange={value => setDataset('timestep_type', value === '' ? undefined : value)}
-        />
-        <SelectInput
-          label="Timestep Bias"
-          value={String(dataset.content_or_style || '')}
-          disabled={disabled || !overridesActive || ignoresRange}
-          options={[
-            {
-              value: '',
-              label: `Inherit global (${train.content_or_style || 'balanced'})`,
-            },
-            ...TIMESTEP_BIAS_OPTIONS,
-          ]}
-          onChange={value => setDataset('content_or_style', value === '' ? undefined : value)}
-        />
-        <NumberInput
-          label="Min Denoising Steps"
-          value={toNumber(dataset.min_denoising_steps)}
-          allowEmpty
-          disabled={disabled || !overridesActive || ignoresRange}
-          placeholder={String((train as any).min_denoising_steps ?? 0)}
-          onChange={value => setDataset('min_denoising_steps', value === null ? undefined : value)}
-        />
-        <NumberInput
-          label="Max Denoising Steps"
-          value={toNumber(dataset.max_denoising_steps)}
-          allowEmpty
-          disabled={disabled || !overridesActive || ignoresRange}
-          placeholder={String((train as any).max_denoising_steps ?? 999)}
-          onChange={value => setDataset('max_denoising_steps', value === null ? undefined : value)}
-        />
-        <div>
-          <TimestepWeightsInput
-            value={dataset.timestep_weights}
-            disabled={disabled || !overridesActive || fixedStep}
-            onChange={value => setDataset('timestep_weights', value)}
+    <div className="space-y-2 border-t border-gray-800 pt-3">
+      <CollapsibleSection
+        title="Timestep Overrides"
+        docKey="train.timestep_type"
+        open={timestepOpen}
+        onOpenChange={setManualTimestep}
+        disabled={disabled}
+        dataAuditTarget={`dataset-${index}-timestep`}
+        status={
+          hasTimestepOverride
+            ? {
+                text: fixedStep ? `custom · ${timestepOverrides.length} (unused)` : `custom · ${timestepOverrides.length}`,
+                tone: fixedStep ? 'warn' : 'active',
+              }
+            : { text: `inherit · ${globalType}`, tone: 'off' }
+        }
+      >
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
+          <SelectInput
+            label="Timestep Type"
+            docKey="train.timestep_type"
+            value={String(dataset.timestep_type || '')}
+            disabled={disabled}
+            options={[
+              {
+                value: '',
+                label: `Inherit global (${globalType})`,
+              },
+              ...TIMESTEP_TYPE_OPTIONS,
+            ]}
+            onChange={value => setDataset('timestep_type', value === '' ? undefined : value)}
           />
-        </div>
-      </div>
-
-      {overridesActive && fixedStep ? (
-        <div className="text-xs text-amber-400">
-          {effectiveType} selects a fixed step set, so min/max ranges, bias, and weights are not used.
-        </div>
-      ) : null}
-      {overridesActive && effectiveType === 'next_sample' ? (
-        <div className="text-xs text-gray-500">next_sample uses the range as a start-point window.</div>
-      ) : null}
-
-      <InlineIssues issues={timestepIssues} />
-
-      <div data-audit-target={`dataset-${index}-aux`}>
-        <FormGroup label="Auxiliary Loss Overrides">
-          <div className="text-[11px] text-gray-500">
-            Leave a field empty to inherit the global value. A weight of 0 disables that loss for this dataset.
-          </div>
-        </FormGroup>
-        <div className="grid grid-cols-1 gap-2 lg:grid-cols-2">
-          {AUX_LOSSES.map(rule => (
-            <AuxLossRow
-              key={rule.key}
-              dataset={dataset}
-              rule={rule}
-              disabled={disabled}
-              globalValue={globalValueFor(rule)}
-              globalMin={globalRangeFor(rule, 'min')}
-              globalMax={globalRangeFor(rule, 'max')}
-              globalMinCos={globalRangeFor(rule, 'minCos')}
-              setDataset={setDataset}
+          <SelectInput
+            label="Timestep Bias"
+            value={String(dataset.content_or_style || '')}
+            disabled={disabled || ignoresRange}
+            options={[
+              {
+                value: '',
+                label: `Inherit global (${train.content_or_style || 'balanced'})`,
+              },
+              ...TIMESTEP_BIAS_OPTIONS,
+            ]}
+            onChange={value => setDataset('content_or_style', value === '' ? undefined : value)}
+          />
+          <NumberInput
+            label="Min Denoising Steps"
+            value={toNumber(dataset.min_denoising_steps)}
+            allowEmpty
+            disabled={disabled || ignoresRange}
+            placeholder={String((train as any).min_denoising_steps ?? 0)}
+            onChange={value => setDataset('min_denoising_steps', value === null ? undefined : value)}
+          />
+          <NumberInput
+            label="Max Denoising Steps"
+            value={toNumber(dataset.max_denoising_steps)}
+            allowEmpty
+            disabled={disabled || ignoresRange}
+            placeholder={String((train as any).max_denoising_steps ?? 999)}
+            onChange={value => setDataset('max_denoising_steps', value === null ? undefined : value)}
+          />
+          <div>
+            <TimestepWeightsInput
+              value={dataset.timestep_weights}
+              disabled={disabled || fixedStep}
+              onChange={value => setDataset('timestep_weights', value)}
             />
-          ))}
+          </div>
         </div>
 
-        <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+        {fixedStep ? (
+          <div className="mt-2 text-xs text-amber-400">
+            {effectiveType} selects a fixed step set, so min/max ranges, bias, and weights are not used.
+          </div>
+        ) : null}
+        {effectiveType === 'next_sample' ? (
+          <div className="mt-2 text-xs text-gray-500">next_sample uses the range as a start-point window.</div>
+        ) : null}
+
+        <InlineIssues issues={timestepIssues} className="mt-2" />
+        {hasTimestepOverride && (
+          <div className="mt-2 flex justify-end">
+            <InheritAllButton onClick={() => clearKeys(TIMESTEP_KEYS)} disabled={disabled} />
+          </div>
+        )}
+      </CollapsibleSection>
+
+      <CollapsibleSection
+        title="Loss Overrides"
+        docKey="train.loss_type"
+        open={lossOpen}
+        onOpenChange={setManualLoss}
+        disabled={disabled}
+        dataAuditTarget={`dataset-${index}-loss`}
+        status={
+          hasLossOverride
+            ? { text: lossParts.join(' · '), tone: 'active' }
+            : { text: `inherit · ${String(train.loss_type || 'mse')}`, tone: 'off' }
+        }
+      >
+        <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
           <SelectInput
             label="Loss Type"
             docKey="datasets.loss_type"
-            value={String((dataset as any).loss_type || '')}
+            value={String(dataset.loss_type || '')}
             disabled={disabled}
             options={[
               { value: '', label: `Inherit global (${String(train?.loss_type || 'mse')})` },
@@ -426,6 +499,59 @@ export default function DatasetTrainingSection({
             placeholder={`global ${toNumber((train as any).loss_highpass_bands) ?? 0}`}
             onChange={value => setDataset('loss_highpass_bands', value === null ? undefined : value)}
           />
+          <SelectInput
+            label="Loss Split"
+            value={dataset.loss_split || ''}
+            disabled={disabled}
+            options={[
+              { value: '', label: 'Inherit global' },
+              { value: 'sum', label: 'Sum diffusion + depth' },
+              { value: 'diffusion_depth', label: 'Alternate diffusion / depth' },
+            ]}
+            onChange={value => setDataset('loss_split', value === '' ? undefined : value)}
+          />
+        </div>
+
+        <InlineIssues issues={lossIssues} className="mt-2" />
+        {hasLossOverride && (
+          <div className="mt-2 flex justify-end">
+            <InheritAllButton onClick={() => clearKeys(LOSS_KEYS)} disabled={disabled} />
+          </div>
+        )}
+      </CollapsibleSection>
+
+      <CollapsibleSection
+        title="Auxiliary Loss Overrides"
+        open={auxOpen}
+        onOpenChange={setManualAux}
+        disabled={disabled}
+        dataAuditTarget={`dataset-${index}-aux`}
+        status={
+          hasAuxOverride
+            ? { text: `${auxOverrides.length} override${auxOverrides.length === 1 ? '' : 's'}`, tone: 'active' }
+            : { text: activeAuxCount > 0 ? `inherit · ${activeAuxCount} active` : 'off', tone: 'off' }
+        }
+      >
+        <div className="text-[11px] text-gray-500">
+          Leave a field empty to inherit the global value. A weight of 0 disables that loss for this dataset.
+        </div>
+        <div className="mt-2 grid grid-cols-1 gap-2 lg:grid-cols-2">
+          {AUX_LOSSES.map(rule => (
+            <AuxLossRow
+              key={rule.key}
+              dataset={dataset}
+              rule={rule}
+              disabled={disabled}
+              globalValue={globalValueFor(rule)}
+              globalMin={globalRangeFor(rule, 'min')}
+              globalMax={globalRangeFor(rule, 'max')}
+              globalMinCos={globalRangeFor(rule, 'minCos')}
+              setDataset={setDataset}
+            />
+          ))}
+        </div>
+
+        <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
           <NumberInput
             label="Face Suppression Weight"
             value={toNumber(dataset.face_suppression_weight)}
@@ -473,17 +599,6 @@ export default function DatasetTrainingSection({
             ]}
             onChange={value => setTriState('perceptual_restrict_to_body', value)}
           />
-          <SelectInput
-            label="Loss Split"
-            value={dataset.loss_split || ''}
-            disabled={disabled}
-            options={[
-              { value: '', label: 'Inherit global' },
-              { value: 'sum', label: 'Sum diffusion + depth' },
-              { value: 'diffusion_depth', label: 'Alternate diffusion / depth' },
-            ]}
-            onChange={value => setDataset('loss_split', value === '' ? undefined : value)}
-          />
           <NumberInput
             label="Reg Consistency Multiplier"
             value={toNumber(dataset.reg_consistency_multiplier)}
@@ -496,10 +611,15 @@ export default function DatasetTrainingSection({
         </div>
 
         <InlineIssues issues={auxIssues} className="mt-2" />
-      </div>
+        {hasAuxOverride && (
+          <div className="mt-2 flex justify-end">
+            <InheritAllButton onClick={() => clearKeys(AUX_KEYS)} disabled={disabled} />
+          </div>
+        )}
+      </CollapsibleSection>
 
       {showAugmentations && (
-        <div className="mt-3" data-audit-target={`dataset-${index}-augmentations`}>
+        <div data-audit-target={`dataset-${index}-augmentations`}>
           <DatasetAugmentationsSection
             value={dataset.augmentations}
             onChange={value => setDataset('augmentations', value)}
