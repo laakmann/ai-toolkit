@@ -86,7 +86,7 @@ export async function GET(request: NextRequest, { params }: { params: { jobID: s
         console.log(`Job ${jobID} pid ${job.pid} is already gone`);
       } else {
         console.error('Error sending signal to process:', e);
-        warning = `The job process could not be signalled (${e?.message ?? e}). If it is still running, stop it again; if not, use Mark as Stopped.`;
+        warning = `The job was marked stopped, but its process could not be signalled (${e?.message ?? e}). If it is still running, press Stop again once it responds.`;
       }
     }
   } else {
