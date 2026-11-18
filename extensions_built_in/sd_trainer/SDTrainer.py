@@ -2236,6 +2236,11 @@ class SDTrainer(BaseSDTrainProcess):
             **kwargs
     ):
         loss_target = self.train_config.loss_target
+        # Cleared every call so the per-dataset log can never read a previous
+        # step's vector; only the path that reduces the residual fills it in.
+        self._step_per_sample_loss = None
+        self._step_loss_specs = None
+        loss_specs = None
         is_reg_list = batch.get_is_reg_list()
         is_reg = any(is_reg_list)
         is_reg_per_sample = torch.tensor(
@@ -2801,8 +2806,15 @@ class SDTrainer(BaseSDTrainProcess):
                 # add min_snr_gamma
                 loss = apply_snr_weight(loss, timesteps, self.sd.noise_scheduler, self.train_config.min_snr_gamma)
 
+        # Hand the per-sample vector to the per-dataset log before it is reduced.
+        # The scalar below is all the caller has, and it says nothing about the
+        # individual datasets once a batch can mix metrics.
+        if loss_specs is not None:
+            self._step_per_sample_loss = loss.detach()
+            self._step_loss_specs = loss_specs
+
         loss = loss.mean()
-        
+
         # check for audio loss
         if audio_pred is not None and audio_target is not None:
             audio_loss = torch.nn.functional.mse_loss(audio_pred.float(), audio_target.float(), reduction="mean")
@@ -3283,8 +3295,34 @@ class SDTrainer(BaseSDTrainProcess):
         effective_loss: torch.Tensor,
         raw_loss: Optional[torch.Tensor] = None,
     ):
+        """Log the loss each dataset actually contributed.
+
+        ``calculate_loss`` reduces the batch to a scalar, so the caller only has
+        that number. Reporting it once per dataset made every dataset in a batch
+        show the same value, which was already misleading when a dataset set
+        loss_multiplier and is wrong outright now that a batch can mix metrics.
+        When the per-sample vector from this step is available, group it by
+        dataset instead; otherwise fall back to the scalar as before.
+        """
         if not self.train_config.log_loss_by_dataset:
             return
+
+        per_sample = getattr(self, '_step_per_sample_loss', None)
+        file_items = list(getattr(batch, 'file_items', None) or [])
+        use_per_sample = (
+            per_sample is not None
+            and per_sample.dim() >= 1
+            and per_sample.shape[0] == len(file_items)
+            and len(file_items) > 0
+        )
+
+        multipliers = None
+        if use_per_sample:
+            raw_multipliers = getattr(batch, 'loss_multiplier_list', None)
+            if raw_multipliers is not None and len(raw_multipliers) == len(file_items):
+                multipliers = torch.tensor(
+                    raw_multipliers, device=per_sample.device, dtype=per_sample.dtype
+                )
 
         has_raw_loss = (
             self.train_config.log_loss_by_dataset_raw
@@ -3293,11 +3331,35 @@ class SDTrainer(BaseSDTrainProcess):
         )
 
         logged_dataset_keys = set()
-        for file_item in batch.file_items:
+        for file_item in file_items or batch.file_items:
             dataset_key = self._dataset_metric_key(file_item, include_subdir=True)
             if dataset_key in logged_dataset_keys:
                 continue
             logged_dataset_keys.add(dataset_key)
+
+            if use_per_sample:
+                indices = [
+                    index
+                    for index, item in enumerate(file_items)
+                    if self._dataset_metric_key(item, include_subdir=True) == dataset_key
+                ]
+                group = per_sample[indices]
+                if not torch.isfinite(group).all().item():
+                    continue
+                effective_value = group.mean().item()
+                if multipliers is not None:
+                    # the trainer scales the batch scalar by the mean multiplier;
+                    # report this group with its own, which is what the dataset
+                    # actually contributes
+                    effective_value *= multipliers[indices].mean().item()
+                self.additional_logs[f"loss_by_dataset/{dataset_key}/effective"] = effective_value
+                if has_raw_loss:
+                    self.additional_logs[f"loss_by_dataset/{dataset_key}/raw"] = group.mean().item()
+                continue
+
+            # fallback: the batch scalar, as before
+            if not torch.isfinite(effective_loss).all().item():
+                continue
             self.additional_logs[f"loss_by_dataset/{dataset_key}/effective"] = effective_loss.item()
             if has_raw_loss:
                 self.additional_logs[f"loss_by_dataset/{dataset_key}/raw"] = raw_loss.item()
