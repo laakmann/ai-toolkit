@@ -4,6 +4,27 @@ export const CHANGELOG_REPO_URL = 'https://github.com/laakmann/ai-toolkit';
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    id: 'documents-tab',
+    title: 'A Documents tab, and a real explanation of EMA',
+    summary:
+      'Config help is a tooltip paragraph, which is the right size for "what does this do" and the wrong size for "why is it this way". There is now a Documents tab whose articles are markdown files in the repo, so an explanation can be as long as it needs to be and can be edited without a rebuild.',
+    bullets: [
+      '`/docs`, in the sidebar under Datasets, lists articles read from `ui/src/content/docs/`. Search covers the full text, selection lives in the URL (`/docs?a=ema`), and a leading `_` on a file keeps it out of the list.',
+      'Articles are plain markdown with optional frontmatter for title, summary, tags and sort order; the file name is the link. `AGENTS.md` documents the convention, and a test fails if a shipped article loses its title or summary.',
+      'The first substantial article covers EMA end to end: what `ema_decay` does, the window / noise / lag table, why averaging beats the last iterate, and the three things that surprise people — no bias correction so early checkpoints are weak, decay counts optimizer steps rather than images, and resuming restarts the average.',
+      'The EMA fields in New Job had no help icon at all. They now have one, and config modals can carry a "Read more in Documents" link to the full article.',
+    ],
+    date: '2026-11-18',
+    kind: 'feature',
+    area: 'ui',
+    commits: ['de55e1c5'],
+    where: [
+      { label: 'Sidebar → Docs', href: '/docs' },
+      { label: 'New Job → EMA → help icon → Read more', href: '/jobs/new' },
+    ],
+    configKeys: ['train.ema_config'],
+  },
+  {
     id: 'job-status-after-restart',
     title: 'A stopped job stays stopped across a restart',
     summary:

@@ -5,12 +5,14 @@ import type { ChangelogCommit, ChangelogRange } from './types';
 export const CHANGELOG_BASE: ChangelogRange = {
   baseCommit: "4a7f28532ed6fe81d9f8c00718878bb3b8739015",
   baseVersion: "0.13.42",
-  headCommit: "fb9199d3b82924fff332c0583b5031efde3d6206",
+  headCommit: "de55e1c5352ff4369638830ecb43df546a23aabd",
   branch: "test",
   generatedAt: "2026-11-18",
 };
 
 export const CHANGELOG_COMMITS: ChangelogCommit[] = [
+  { hash: "de55e1c5352ff4369638830ecb43df546a23aabd", shortHash: "de55e1c5", date: "2026-11-18", type: "feat", scope: "ui", subject: "Documents tab backed by markdown files in the repo" },
+  { hash: "a11bc707c963b10d38948a10f2234a7c401e1254", shortHash: "a11bc707", date: "2026-11-18", type: "chore", scope: "changelog", subject: "reference the stop warning wording fix" },
   { hash: "fb9199d3b82924fff332c0583b5031efde3d6206", shortHash: "fb9199d3", date: "2026-11-18", type: "fix", scope: "jobs", subject: "clarify the stop warning when the process cannot be signalled" },
   { hash: "962733d6eaade277d0fda9d009ecf227764a102a", shortHash: "962733d6", date: "2026-11-18", type: "chore", scope: "changelog", subject: "note the job status fix across restarts" },
   { hash: "69917ff185cb972a990dc5f771dba9e282187336", shortHash: "69917ff1", date: "2026-11-18", type: "fix", scope: "jobs", subject: "stop leaving a job marked running after a restart" },
