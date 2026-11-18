@@ -55,6 +55,11 @@ export default function DatasetMixTable({
   };
   const mainTotal = total(false);
   const regTotal = total(true);
+  // With a folder that has no stats, the sums only cover the datasets we know
+  // about, so the totals must not claim to be the whole stream.
+  const totalLabel = anyUnknown ? 'Known total' : 'Total';
+  const totalShare = anyUnknown ? '—' : '100%';
+  const totalOver = anyUnknown ? '—' : '1.00×';
 
   return (
     <div className="mt-4 overflow-hidden rounded-lg border border-gray-700 bg-gray-900/60">
@@ -110,24 +115,24 @@ export default function DatasetMixTable({
               <tr>
                 <td />
                 <td className="px-3 py-1.5 text-[10px] uppercase tracking-wide text-gray-500">
-                  {hasReg ? 'Training total' : 'Total'}
+                  {hasReg && !anyUnknown ? 'Training total' : totalLabel}
                 </td>
                 <td className="px-3 py-1.5 text-right">{formatInt(mainTotal.items)}</td>
                 <td className="px-3 py-1.5 text-right">{formatInt(mainTotal.effective)}</td>
-                <td className="px-3 py-1.5 text-right">100%</td>
-                <td className="px-3 py-1.5 text-right">1.00×</td>
+                <td className="px-3 py-1.5 text-right">{totalShare}</td>
+                <td className="px-3 py-1.5 text-right">{totalOver}</td>
               </tr>
             )}
             {regTotal && (
               <tr>
                 <td />
                 <td className="px-3 py-1.5 text-[10px] uppercase tracking-wide text-gray-500">
-                  Regularization total
+                  {anyUnknown ? 'Known reg total' : 'Regularization total'}
                 </td>
                 <td className="px-3 py-1.5 text-right">{formatInt(regTotal.items)}</td>
                 <td className="px-3 py-1.5 text-right">{formatInt(regTotal.effective)}</td>
-                <td className="px-3 py-1.5 text-right">100%</td>
-                <td className="px-3 py-1.5 text-right">1.00×</td>
+                <td className="px-3 py-1.5 text-right">{totalShare}</td>
+                <td className="px-3 py-1.5 text-right">{totalOver}</td>
               </tr>
             )}
           </tfoot>

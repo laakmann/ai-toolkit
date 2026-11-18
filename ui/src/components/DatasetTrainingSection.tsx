@@ -3,7 +3,7 @@
 import { useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import classNames from 'classnames';
-import { Checkbox, FormGroup, NumberInput, SelectInput } from '@/components/formInputs';
+import { NumberInput, SelectInput } from '@/components/formInputs';
 import TimestepWeightsInput from '@/components/TimestepWeightsInput';
 import DatasetAugmentationsSection from '@/components/DatasetAugmentationsSection';
 import CollapsibleSection from '@/components/CollapsibleSection';
