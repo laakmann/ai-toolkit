@@ -95,7 +95,7 @@ const readRelayPid = (relay: ChildProcess, pidPath: string): Promise<RelayResult
   });
 };
 
-const isProcessAlive = (pid: number): boolean => {
+export const isProcessAlive = (pid: number): boolean => {
   try {
     process.kill(pid, 0);
     return true;
@@ -144,7 +144,7 @@ const readLogTail = (logPath: string): string | null => {
 // hard crash) still gets marked as an error rather than sitting on 'running'.
 const JOB_POLL_INTERVAL_MS = 2000;
 
-const watchDetachedJob = (pid: number, jobID: string, logPath: string) => {
+export const watchDetachedJob = (pid: number, jobID: string, logPath: string) => {
   const timer = setInterval(() => {
     if (isProcessAlive(pid)) return;
     clearInterval(timer);

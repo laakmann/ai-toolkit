@@ -179,7 +179,10 @@ export default function JobActionBar({
               confirmText: 'Stop',
               onConfirm: () =>
                 runAction('stop', async () => {
-                  await stopJob(job.id);
+                  const result = await stopJob(job.id);
+                  // Stopped from the DB's point of view either way, but say so
+                  // when nothing could be signalled instead of looking inert.
+                  if (result.warning) openAlert('Job marked stopped', result.warning, 'warning');
                   refresh();
                 }),
             });

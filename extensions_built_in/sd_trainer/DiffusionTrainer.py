@@ -348,25 +348,46 @@ class DiffusionTrainer(SDTrainer):
         if not self.accelerator.is_main_process or not self.is_ui_trainer:
             return
 
-        def _do_update():
+        # A stop request has to win every race. These writes are fire-and-forget
+        # from the thread pool while the UI stop route writes 'stopped' from its
+        # own connection, so nothing orders the two. Without this guard a queued
+        # "Training" update can land after the stop and leave the row running
+        # with no process behind it -- and killing the container (a deploy)
+        # skips on_error's final write, so the row stays that way for good.
+        guard_stop = status == "running" and "stop" not in self._missing_db_columns
+
+        def _do_update(guarded: bool):
+            where = "id = ? AND stop = 0" if guarded else "id = ?"
             with self._db_connect() as conn:
                 cursor = conn.cursor()
                 cursor.execute("BEGIN IMMEDIATE")
                 try:
                     if info is not None:
                         cursor.execute(
-                            "UPDATE Job SET status = ?, info = ? WHERE id = ?",
+                            f"UPDATE Job SET status = ?, info = ? WHERE {where}",
                             (status, info, self.job_id)
                         )
                     else:
                         cursor.execute(
-                            "UPDATE Job SET status = ? WHERE id = ?",
+                            f"UPDATE Job SET status = ? WHERE {where}",
                             (status, self.job_id)
                         )
                 finally:
                     cursor.execute("COMMIT")
 
-        await self._execute_db_operation(_do_update)
+        def _do_update_with_repair():
+            try:
+                return _do_update(guard_stop)
+            except sqlite3.OperationalError as e:
+                # A database that predates the stop column cannot enforce the
+                # guard. `npm run update_db` in ui/ is the durable fix; until
+                # then write unguarded rather than losing the status update.
+                if not guard_stop or "no such column" not in str(e):
+                    raise
+                self._missing_db_columns.add("stop")
+                return _do_update(False)
+
+        await self._execute_db_operation(_do_update_with_repair)
 
     def update_status(self, status: AITK_Status, info: Optional[str] = None):
         """Non-blocking update of status."""

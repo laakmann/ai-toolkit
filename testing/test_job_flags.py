@@ -20,6 +20,9 @@ from extensions_built_in.sd_trainer.DiffusionTrainer import DiffusionTrainer
 from extensions_built_in.sd_trainer.UITrainer import UITrainer
 from jobs.BaseJob import normalize_ui_process_type
 
+import asyncio
+import concurrent.futures
+
 JOB_ID = 'job-1'
 
 
@@ -48,6 +51,44 @@ def get_flag(db_path, column):
     row = conn.execute(f'SELECT {column} FROM Job WHERE id = ?', (JOB_ID,)).fetchone()
     conn.close()
     return None if row is None else row[0]
+
+
+def make_status_db(status='running', stop=0, with_stop_column=True):
+    """A Job table with the columns status writes touch."""
+    tmp = tempfile.NamedTemporaryFile(suffix='.db', delete=False)
+    tmp.close()
+    conn = sqlite3.connect(tmp.name)
+    columns = 'id TEXT PRIMARY KEY, status TEXT, info TEXT'
+    if with_stop_column:
+        columns += ', stop BOOLEAN NOT NULL DEFAULT 0'
+    conn.execute(f'CREATE TABLE Job ({columns})')
+    if with_stop_column:
+        conn.execute(
+            'INSERT INTO Job (id, status, stop) VALUES (?, ?, ?)',
+            (JOB_ID, status, 1 if stop else 0),
+        )
+    else:
+        conn.execute('INSERT INTO Job (id, status) VALUES (?, ?)', (JOB_ID, status))
+    conn.commit()
+    conn.close()
+    return tmp.name
+
+
+def get_job_row(db_path):
+    conn = sqlite3.connect(db_path)
+    row = conn.execute('SELECT status, info FROM Job WHERE id = ?', (JOB_ID,)).fetchone()
+    conn.close()
+    return row
+
+
+def run_status_update(trainer, status, info=None):
+    """Drive the async status write the way the trainer does."""
+    trainer.accelerator = SimpleNamespace(is_main_process=True)
+    trainer.thread_pool = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+    try:
+        asyncio.run(trainer._update_status(status, info))
+    finally:
+        trainer.thread_pool.shutdown(wait=True)
 
 
 def columns(db_path):
@@ -211,6 +252,48 @@ def test_failed_save_keeps_the_request():
     print('  PASS test_failed_save_keeps_the_request')
 
 
+def test_running_status_write_is_blocked_after_stop():
+    # A stop request must win the race with the trainer's fire-and-forget
+    # "Training" writes, or the row is left running with no process behind it
+    # (the UI stop route says stopped, a queued running write lands later).
+    db_path = make_status_db(status='stopped', stop=1)
+    trainer = make_trainer(db_path)
+    run_status_update(trainer, 'running', 'Training')
+    assert get_job_row(db_path)[0] == 'stopped', 'a stopped job must not be marked running again'
+
+    # ...and a real resume (start route clears the flag) still works.
+    set_flag(db_path, 'stop', False)
+    run_status_update(trainer, 'running', 'Training')
+    assert get_job_row(db_path)[0] == 'running'
+    os.unlink(db_path)
+    print('  PASS test_running_status_write_is_blocked_after_stop')
+
+
+def test_terminal_status_write_survives_stop_flag():
+    # The guard only covers 'running' (and friends); the job has to be able to
+    # write its own ending while stop is still set.
+    db_path = make_status_db(status='running', stop=1)
+    trainer = make_trainer(db_path)
+    run_status_update(trainer, 'stopped', 'Job stopped')
+    status, info = get_job_row(db_path)
+    assert status == 'stopped', status
+    assert info == 'Job stopped', info
+    os.unlink(db_path)
+    print('  PASS test_terminal_status_write_survives_stop_flag')
+
+
+def test_running_status_write_survives_a_missing_stop_column():
+    # An old database without Job.stop cannot enforce the guard; the write has
+    # to land anyway instead of losing the status update.
+    db_path = make_status_db(status='stopped', with_stop_column=False)
+    trainer = make_trainer(db_path)
+    run_status_update(trainer, 'running', 'Training')
+    assert get_job_row(db_path)[0] == 'running'
+    assert 'stop' in trainer._missing_db_columns
+    os.unlink(db_path)
+    print('  PASS test_running_status_write_survives_a_missing_stop_column')
+
+
 def test_end_step_hook_calls_flag_hooks():
     trainer = object.__new__(DiffusionTrainer)
     trainer.is_ui_trainer = True
@@ -256,6 +339,9 @@ def main():
         test_forced_sample_ignored_without_ui_job,
         test_forced_save_runs_and_clears_flag,
         test_failed_save_keeps_the_request,
+        test_running_status_write_is_blocked_after_stop,
+        test_terminal_status_write_survives_stop_flag,
+        test_running_status_write_survives_a_missing_stop_column,
         test_end_step_hook_calls_flag_hooks,
         test_ui_legacy_process_types_are_normalized,
         test_cli_process_types_are_left_alone,

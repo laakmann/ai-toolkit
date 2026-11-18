@@ -63,6 +63,8 @@ export async function GET(request: NextRequest, { params }: { params: { jobID: s
   });
 
   // Send SIGINT to the process if we have a PID
+  let signaled = false;
+  let warning: string | undefined;
   if (job.pid != null) {
     console.log(`Attempting to stop job ${jobID} with PID ${job.pid}`);
     try {
@@ -76,21 +78,35 @@ export async function GET(request: NextRequest, { params }: { params: { jobID: s
       } else {
         process.kill(job.pid, 'SIGINT');
       }
-      // if it killed it, mark it stopped in the database
-      await prisma.job.update({
-        where: { id: jobID },
-        data: {
-          status: 'stopped',
-          info: 'Job stopped',
-        },
-      });
-    } catch (e) {
-      // Process may have already exited — that's fine
-      console.error('Error sending signal to process:', e);
+      signaled = true;
+    } catch (e: any) {
+      if (e?.code === 'ESRCH') {
+        // Already gone. That is the normal case after a container restart, and
+        // it must not stop us from recording the ending below.
+        console.log(`Job ${jobID} pid ${job.pid} is already gone`);
+      } else {
+        console.error('Error sending signal to process:', e);
+        warning = `The job process could not be signalled (${e?.message ?? e}). If it is still running, stop it again; if not, use Mark as Stopped.`;
+      }
     }
   } else {
     console.warn(`No PID found for job ${jobID}, cannot send stop signal`);
+    warning =
+      'No process id was recorded for this job. It has been marked stopped; a process without a pid only stops at its next check.';
   }
 
-  return NextResponse.json(job);
+  // Always end in a terminal state. Leaving the row on 'running' is what made a
+  // job that was already gone look active until someone pressed "Mark as
+  // Stopped": nothing else clears the row once the worker that watched the
+  // process is gone.
+  await prisma.job.update({
+    where: { id: jobID },
+    data: {
+      status: 'stopped',
+      info: 'Job stopped',
+      pid: null,
+    },
+  });
+
+  return NextResponse.json({ ...job, signaled, warning });
 }

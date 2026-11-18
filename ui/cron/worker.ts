@@ -1,4 +1,5 @@
 import processQueue from './actions/processQueue';
+import reconcileJobs from './actions/reconcileJobs';
 import prisma from './prisma';
 
 // Journal mode for the main sqlite db. WAL keeps readers from blocking while
@@ -71,6 +72,12 @@ class CronWorker {
 ensureJournalMode()
   .catch(error => {
     console.warn('Could not check/convert database journal mode:', error);
+  })
+  // Repair rows left 'running' by a restart before the queue can act on them:
+  // a ghost job blocks its GPU queue forever, so this has to happen first.
+  .then(() => reconcileJobs())
+  .catch(error => {
+    console.warn('Could not reconcile job rows at startup:', error);
   })
   .finally(() => {
     // it automatically starts the loop

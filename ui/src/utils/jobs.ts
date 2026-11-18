@@ -18,14 +18,21 @@ export const startJob = (jobID: string) => {
   });
 };
 
+export type StopJobResult = {
+  /** False when no signal could be delivered (no pid, or the process is not ours). */
+  signaled?: boolean;
+  /** Set when the row was stopped without being able to signal the process. */
+  warning?: string;
+};
+
 export const stopJob = (jobID: string) => {
-  return new Promise<void>((resolve, reject) => {
+  return new Promise<StopJobResult>((resolve, reject) => {
     apiClient
       .get(`/api/jobs/${jobID}/stop`)
       .then(res => res.data)
       .then(data => {
         console.log('Job stopped:', data);
-        resolve();
+        resolve((data ?? {}) as StopJobResult);
       })
       .catch(error => {
         console.error('Error stopping job:', error);

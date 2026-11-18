@@ -484,25 +484,41 @@ class BaseCaptioner(BaseExtensionProcess):
         if not self.is_ui_captioner:
             return
 
-        def _do_update():
+        # A stop request must win the race against these fire-and-forget writes
+        # (the UI stop route writes 'stopped' from its own connection). See the
+        # same guard in DiffusionTrainer._update_status.
+        guard_stop = status == "running"
+
+        def _do_update(guarded: bool):
+            where = "id = ? AND stop = 0" if guarded else "id = ?"
             with self._db_connect() as conn:
                 cursor = conn.cursor()
                 cursor.execute("BEGIN IMMEDIATE")
                 try:
                     if info is not None:
                         cursor.execute(
-                            "UPDATE Job SET status = ?, info = ? WHERE id = ?",
+                            f"UPDATE Job SET status = ?, info = ? WHERE {where}",
                             (status, info, self.job_id),
                         )
                     else:
                         cursor.execute(
-                            "UPDATE Job SET status = ? WHERE id = ?",
+                            f"UPDATE Job SET status = ? WHERE {where}",
                             (status, self.job_id),
                         )
                 finally:
                     cursor.execute("COMMIT")
 
-        await self._execute_db_operation(_do_update)
+        def _do_update_with_repair():
+            try:
+                return _do_update(guard_stop)
+            except sqlite3.OperationalError as e:
+                # A database that predates the stop column cannot enforce the
+                # guard; write unguarded instead of losing the update.
+                if not guard_stop or "no such column" not in str(e):
+                    raise
+                return _do_update(False)
+
+        await self._execute_db_operation(_do_update_with_repair)
 
     def update_status(self, status: AITK_Status, info: Optional[str] = None):
         if self.is_ui_captioner:
