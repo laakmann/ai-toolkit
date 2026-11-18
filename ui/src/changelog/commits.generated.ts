@@ -5,12 +5,14 @@ import type { ChangelogCommit, ChangelogRange } from './types';
 export const CHANGELOG_BASE: ChangelogRange = {
   baseCommit: "4a7f28532ed6fe81d9f8c00718878bb3b8739015",
   baseVersion: "0.13.42",
-  headCommit: "0fd4360075c48b6e16cddbed8b167a51d902e0d2",
+  headCommit: "ba0b321e72d2b31775f3653002dbac548c865f01",
   branch: "test",
   generatedAt: "2026-11-17",
 };
 
 export const CHANGELOG_COMMITS: ChangelogCommit[] = [
+  { hash: "ba0b321e72d2b31775f3653002dbac548c865f01", shortHash: "ba0b321e", date: "2026-11-17", type: "fix", scope: "ui", subject: "name a stale Prisma client instead of a phantom field typo" },
+  { hash: "93623de20c330eddcabf798349904902fe0120be", shortHash: "93623de2", date: "2026-11-17", type: "chore", scope: "changelog", subject: "note the Save/Sample Next Step request fix" },
   { hash: "0fd4360075c48b6e16cddbed8b167a51d902e0d2", shortHash: "0fd43600", date: "2026-11-17", type: "fix", scope: "ui", subject: "queue Save/Sample Next Step instead of rejecting stale pages" },
   { hash: "0c7fa7ef7a9e9242dfb9acefa4c18803c2440695", shortHash: "0c7fa7ef", date: "2026-11-17", type: "chore", scope: "changelog", subject: "note the configurable pseudo-Huber delta" },
   { hash: "61659677bbbf8cac594582a7b5aba0cfef4994cf", shortHash: "61659677", date: "2026-11-17", type: "feat", scope: "training", subject: "make the pseudo-Huber delta configurable" },

@@ -4,6 +4,23 @@ export const CHANGELOG_REPO_URL = 'https://github.com/laakmann/ai-toolkit';
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    id: 'prisma-client-schema-drift',
+    title: 'Save/Sample Next Step no longer fail with "Unknown argument"',
+    summary:
+      'The routes were current but the generated Prisma client inside the container was not. Only ui/src and ui/cron are mounted, so ui/prisma/schema.prisma came from the image and never learned about the sample_now column, and every click answered "Unknown argument `sample_now`. Did you mean `save_now`?". Deploys now copy the schema in and regenerate before building.',
+    bullets: [
+      'deploy.sh copies ui/prisma/schema.prisma into the container, then runs prisma db push followed by prisma generate before the Next build. db push runs first because the regenerated client selects every column on every Job read, so a missing column would break the jobs list rather than just one action.',
+      'The schema is part of the UI build stamp, so a schema-only change triggers a rebuild instead of being treated as "UI unchanged".',
+      'A mismatch is now self-explaining if it ever recurs: the error keeps the Prisma message and adds that the client predates the schema, with the npm run update_db fix.',
+      'The reason this could ship: next.config.ts sets typescript.ignoreBuildErrors, so a route that references a column the client does not know still compiles.',
+    ],
+    date: '2026-11-17',
+    kind: 'fix',
+    area: 'reliability',
+    commits: ['ba0b321e'],
+    where: [{ label: 'Job → gear menu → Save Next Step / Sample Next Step', href: '/jobs' }],
+  },
+  {
     id: 'save-sample-queued',
     title: 'Save/Sample Next Step no longer fails on a stale page',
     summary:
