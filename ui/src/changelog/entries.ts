@@ -4,6 +4,29 @@ export const CHANGELOG_REPO_URL = 'https://github.com/laakmann/ai-toolkit';
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    id: 'dataset-loss-type',
+    title: 'A dataset can pick its own loss type',
+    summary:
+      'Loss Type was a property of the job, so a captionless seed or texture set had to train with the same residual metric as the curated character images. It is now optional per dataset, defaulting to inherit. That distinction is the point: curated images can stand a quadratic metric, while a donor set is mostly unlearnable per-image detail where a metric that stops growing with the error keeps that tail from steering the step.',
+    bullets: [
+      'datasets[].loss_type accepts mse, mae or pseudo_huber and defaults to the job\'s Loss Type. Wavelet, band-weighted, stepped recovery and mean flow are rejected by name: they need extra inputs, batch statistics, or replace the whole step, so they cannot apply to part of a batch.',
+      'It is applied per sample, not per batch, so a pooled or buckets-off run does not have to set batch size 1. That also removed the old "high-pass loss needs a homogeneous batch" restriction: bands are resolved per dataset too, and two datasets can share a batch with different band counts.',
+      'The metric and the high-pass override are checked as a pair, so "loss_type: mae" on a job with global High-Pass Bands is an error instead of being silently replaced by a high-pass MSE.',
+      'Mixing metric types is not free: the batch loss is a mean, so it weights each sample by its loss value rather than by its share of the batch, and Pseudo-Huber with a small delta is numerically far smaller than MSE. Use the dataset\'s Loss Multiplier to balance them; the audit says when it matters and turns into a warning at delta 0.02 or below.',
+      'The per-dataset loss graph now reports what each dataset actually contributed. It used to write the batch scalar under every dataset in the batch, which was already wrong with a dataset loss multiplier and would have hidden the difference between two metrics.',
+      'Configurations that never read the loss type reject the override at job start rather than ignoring it: loss target source/unaugmented, guided loss, mean flow, and a dataset\'s own unconditional path. Every job log now prints the effective loss per dataset.',
+    ],
+    date: '2026-11-18',
+    kind: 'feature',
+    area: 'losses',
+    commits: ['a42803cb', 'd868496a', 'd2476acf'],
+    where: [
+      { label: 'Job → dataset card → Auxiliary Loss Overrides → Loss Type', href: '/jobs/new' },
+      { label: 'Training → Loss Type (job default)', href: '/jobs/new' },
+    ],
+    configKeys: ['datasets[].loss_type', 'train.loss_type', 'datasets[].loss_highpass_bands'],
+  },
+  {
     id: 'prisma-client-schema-drift',
     title: 'Save/Sample Next Step no longer fail with "Unknown argument"',
     summary:

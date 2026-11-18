@@ -5,12 +5,16 @@ import type { ChangelogCommit, ChangelogRange } from './types';
 export const CHANGELOG_BASE: ChangelogRange = {
   baseCommit: "4a7f28532ed6fe81d9f8c00718878bb3b8739015",
   baseVersion: "0.13.42",
-  headCommit: "ba0b321e72d2b31775f3653002dbac548c865f01",
+  headCommit: "d2476acf1f1f8b4ea950c35d77d1ead0e38cf179",
   branch: "test",
-  generatedAt: "2026-11-17",
+  generatedAt: "2026-11-18",
 };
 
 export const CHANGELOG_COMMITS: ChangelogCommit[] = [
+  { hash: "d2476acf1f1f8b4ea950c35d77d1ead0e38cf179", shortHash: "d2476acf", date: "2026-11-18", type: "feat", scope: "ui", subject: "dataset loss type field and audit rules" },
+  { hash: "d868496a8512b9668e79fb14a00e96b5cde3e9ba", shortHash: "d868496a", date: "2026-11-18", type: "fix", scope: "training", subject: "log real per-dataset loss values" },
+  { hash: "a42803cbb0afeed873a6010913d55d9496f7e8db", shortHash: "a42803cb", date: "2026-11-18", type: "feat", scope: "training", subject: "per-dataset loss type" },
+  { hash: "03f1e20e7391ca6769e11b19a2fa53c3980d07fa", shortHash: "03f1e20e", date: "2026-11-17", type: "chore", scope: "changelog", subject: "note the Prisma client/schema drift fix" },
   { hash: "ba0b321e72d2b31775f3653002dbac548c865f01", shortHash: "ba0b321e", date: "2026-11-17", type: "fix", scope: "ui", subject: "name a stale Prisma client instead of a phantom field typo" },
   { hash: "93623de20c330eddcabf798349904902fe0120be", shortHash: "93623de2", date: "2026-11-17", type: "chore", scope: "changelog", subject: "note the Save/Sample Next Step request fix" },
   { hash: "0fd4360075c48b6e16cddbed8b167a51d902e0d2", shortHash: "0fd43600", date: "2026-11-17", type: "fix", scope: "ui", subject: "queue Save/Sample Next Step instead of rejecting stale pages" },
