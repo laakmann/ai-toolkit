@@ -17,7 +17,7 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
     date: '2026-11-18',
     kind: 'fix',
     area: 'reliability',
-    commits: ['69917ff1'],
+    commits: ['69917ff1', 'fb9199d3'],
     where: [
       { label: 'Job → gear menu → Stop / Mark as Stopped', href: '/jobs' },
       { label: 'Job → sidebar active job list', href: '/jobs' },
