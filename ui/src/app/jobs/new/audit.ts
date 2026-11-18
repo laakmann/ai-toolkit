@@ -395,10 +395,9 @@ export function auditJobConfig({ config, arch }: AuditContext): AuditIssue[] {
         target: 'training',
         title: 'Mixed losses are weighted by magnitude',
         message:
-          'This batch can contain more than one dataset, and the batch loss is a mean, so each sample is weighted by ' +
-          'its loss value rather than by its share of the batch: a metric with a much smaller value contributes less ' +
-          'per step. Keep batches per-dataset (buckets on, pooling off) if you need to balance them with each ' +
-          "dataset's Loss Multiplier -- in a mixed batch the multipliers are averaged and cannot separate the groups" +
+          'This batch can contain more than one dataset, and the batch mean weights each sample by its loss value, ' +
+          'not by its share of the batch. A metric with a much smaller value therefore contributes less per step. ' +
+          'Compensate with the dataset Loss Multiplier' +
           (tinyHuber
             ? '; Delta is 0.02 or less, where Pseudo-Huber is roughly 1/delta smaller than MSE.'
             : '.'),

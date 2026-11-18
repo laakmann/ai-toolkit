@@ -606,11 +606,9 @@ const docs: { [key: string]: ConfigDoc } = {
         need the whole batch and can only be set on the job.
         <br />
         <br />
-        Mixing metric types is not free: the batch loss is a mean, so it weights each sample by its loss value rather
-        than by its share of the batch, and Pseudo-Huber with a small Delta is numerically much smaller than MSE. With
-        buckets on (the default) each batch holds one dataset, so its Loss Multiplier controls how much it contributes.
-        In a pooled or buckets-off batch the per-dataset multipliers are averaged, so keep pooling off if the balance
-        matters.
+        Mixing metric types is not free: the batch loss is averaged, so it weights each sample by its loss value rather
+        than by its share of the batch, and Pseudo-Huber with a small Delta is numerically much smaller than MSE. Use
+        the dataset's Loss Multiplier to balance them.
       </>
     ),
   },

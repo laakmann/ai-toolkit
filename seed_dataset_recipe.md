@@ -231,7 +231,7 @@ the weighted sampler.
 | `min_denoising_steps` | Restricts the timestep index range | Index, not a count. 750/1000 ≈ σ 0.25 on flowmatch. Fixed-step timestep types ignore it |
 | `content_or_style` (per dataset) | Soft cubic bias to low (`style`) or high (`content`) noise | Ignored by fixed-step types; needs a homogeneous batch |
 | `loss_highpass_bands` (per dataset) | Loss on only the finest N Laplacian bands | Requires `loss_type: mse` for that dataset; loss values are **not** comparable to a normal run |
-| `loss_type` (per dataset) | `mse` / `mae` / `pseudo_huber` for this dataset, inherit otherwise | Applied per sample, so it survives pooled/buckets-off batches. The batch loss is a mean, so it weights by magnitude — balance with `loss_multiplier` only while batches stay per-dataset |
+| `loss_type` (per dataset) | `mse` / `mae` / `pseudo_huber` for this dataset, inherit otherwise | Applied per sample, so it survives pooled/buckets-off batches. The batch mean weights by loss magnitude, so balance with `loss_multiplier` |
 
 Use **one** of `min_denoising_steps` or `content_or_style` per experiment. They
 compose, but stacking them makes the A/B unreadable.
