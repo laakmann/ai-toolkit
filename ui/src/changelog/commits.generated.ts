@@ -5,12 +5,14 @@ import type { ChangelogCommit, ChangelogRange } from './types';
 export const CHANGELOG_BASE: ChangelogRange = {
   baseCommit: "4a7f28532ed6fe81d9f8c00718878bb3b8739015",
   baseVersion: "0.13.42",
-  headCommit: "f291ac551e1842f40c071b50d278726fa75e29d1",
+  headCommit: "dbb29b2af79e65c8a1be97b0a976cf2576a6470d",
   branch: "test",
   generatedAt: "2026-11-18",
 };
 
 export const CHANGELOG_COMMITS: ChangelogCommit[] = [
+  { hash: "dbb29b2af79e65c8a1be97b0a976cf2576a6470d", shortHash: "dbb29b2a", date: "2026-11-18", type: "other", scope: null, subject: "Revert \"fix(ui): do not recommend a lever a mixed batch averages away\"" },
+  { hash: "7800b4ab560715a517402b8c7cd5f9ed4a46d2ab", shortHash: "7800b4ab", date: "2026-11-18", type: "chore", scope: "changelog", subject: "reference the mixed-loss advice fix" },
   { hash: "f291ac551e1842f40c071b50d278726fa75e29d1", shortHash: "f291ac55", date: "2026-11-18", type: "fix", scope: "ui", subject: "do not recommend a lever a mixed batch averages away" },
   { hash: "ba7da348df8a4a6ab10cfb25a2d6752451c6fd3e", shortHash: "ba7da348", date: "2026-11-18", type: "docs", scope: "training", subject: "note the per-sample loss knobs in the seed recipe" },
   { hash: "15ae7a044ae1a8aebb192a7ef998e79c30893c43", shortHash: "15ae7a04", date: "2026-11-18", type: "chore", scope: "changelog", subject: "note per-dataset loss types" },
