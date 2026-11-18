@@ -54,6 +54,21 @@ export const TIMESTEP_TYPE_OPTIONS: SelectOption[] = [
 
 export const TIMESTEP_TYPES: string[] = TIMESTEP_TYPE_OPTIONS.map(option => option.value);
 
+// Loss types a dataset may choose for itself. Mirrors PER_SAMPLE_LOSS_TYPES in
+// toolkit/util/losses.py: elementwise metrics, so they can be applied to any
+// subset of a batch and two datasets can share one.
+export const DATASET_LOSS_TYPES: string[] = ['mse', 'mae', 'pseudo_huber'];
+
+// Recognized by the trainer but batch-level only: they take extra inputs, batch
+// statistics, or replace the whole step, so they cannot be sliced per dataset.
+export const BATCH_ONLY_LOSS_TYPES: string[] = ['wavelet', 'band', 'stepped', 'mean_flow'];
+
+export const DATASET_LOSS_TYPE_OPTIONS: SelectOption[] = [
+  { value: 'mse', label: 'Mean Squared Error' },
+  { value: 'mae', label: 'Mean Absolute Error' },
+  { value: 'pseudo_huber', label: 'Pseudo-Huber' },
+];
+
 // Cubic timestep bias. Shared by the global Training select and the per-dataset
 // override so imported configs always show a real value.
 export const TIMESTEP_BIAS_OPTIONS: SelectOption[] = [
@@ -338,6 +353,59 @@ export function auditJobConfig({ config, arch }: AuditContext): AuditIssue[] {
   }
 
   // ---------------------------------------------------------
+  // Per-dataset loss type rules
+  // ---------------------------------------------------------
+  // A dataset may pick its own elementwise metric. The trainer applies it per
+  // sample, so a mixed batch is allowed; what needs checking is the paths that
+  // bypass the residual loss, and the fact that a batch mean weights by loss
+  // magnitude rather than by sample count.
+  const datasetLossOverrides = datasets.filter(dataset => hasValue(dataset, 'loss_type'));
+  if (datasetLossOverrides.length > 0 && !DATASET_LOSS_TYPES.includes(lossType)) {
+    add({
+      id: 'train.loss_mixed_types.unsupported_global',
+      path: 'train.loss_type',
+      severity: 'error',
+      section: 'Training',
+      target: 'training',
+      title: 'Per-dataset loss needs a per-sample global loss',
+      message:
+        `A dataset overrides Loss Type, but the job's Loss Type is "${lossType}". Batches cannot mix a batch-level ` +
+        `loss with a per-dataset one; set it to ${DATASET_LOSS_TYPES.join(', ')}.`,
+    });
+  }
+  if (datasetLossOverrides.length > 0) {
+    const effectiveLossTypes = new Set(
+      datasets.map(dataset => String(dataset.loss_type || lossType)),
+    );
+    const batchSize = asNumber(train?.batch_size) ?? 1;
+    // With buckets on (the default) batches are built inside each dataset, so a
+    // mixed metric only reaches one batch when datasets are pooled or buckets
+    // are off. Both disable the per-dataset boundary.
+    const canMixInBatch =
+      batchSize > 1 && (Boolean((train as any)?.pool_datasets) || datasets.some(dataset => (dataset as any)?.buckets === false));
+
+    if (effectiveLossTypes.size > 1 && canMixInBatch) {
+      const huberDelta = asNumber((train as any)?.loss_pseudo_huber_delta);
+      const tinyHuber = effectiveLossTypes.has('pseudo_huber') && huberDelta !== null && huberDelta <= 0.02;
+      add({
+        id: 'train.loss_mixed_types.magnitude',
+        path: 'datasets',
+        severity: tinyHuber ? 'warning' : 'info',
+        section: 'Training',
+        target: 'training',
+        title: 'Mixed losses are weighted by magnitude',
+        message:
+          'This batch can contain more than one dataset, and the batch mean weights each sample by its loss value, ' +
+          'not by its share of the batch. A metric with a much smaller value therefore contributes less per step. ' +
+          'Compensate with the dataset Loss Multiplier' +
+          (tinyHuber
+            ? '; Delta is 0.02 or less, where Pseudo-Huber is roughly 1/delta smaller than MSE.'
+            : '.'),
+      });
+    }
+  }
+
+  // ---------------------------------------------------------
   // Pseudo-Huber delta rules
   // ---------------------------------------------------------
   const huberDelta = asNumber((train as any).loss_pseudo_huber_delta);
@@ -448,6 +516,46 @@ export function auditJobConfig({ config, arch }: AuditContext): AuditIssue[] {
     }
 
     const datasetHighpass = asNumber(dataset.loss_highpass_bands);
+    const datasetLossType = String(dataset.loss_type || lossType);
+    const effectiveHighpass = datasetHighpass === null ? globalHighpass : datasetHighpass;
+
+    if (hasValue(dataset, 'loss_type') && !DATASET_LOSS_TYPES.includes(String(dataset.loss_type))) {
+      const value = String(dataset.loss_type);
+      const batchOnly = BATCH_ONLY_LOSS_TYPES.includes(value);
+      add({
+        id: `dataset.${index}.loss_type.${batchOnly ? 'unsupported' : 'invalid'}`,
+        path: `datasets[${index}].loss_type`,
+        severity: 'error',
+        section: label,
+        target: `dataset-${index}-aux`,
+        title: batchOnly ? 'Loss type needs the whole batch' : 'Unknown dataset loss type',
+        message: batchOnly
+          ? `"${value}" is computed from the whole batch, so it cannot be set per dataset. Use it as the job's Loss Type, ` +
+            `or pick one of ${DATASET_LOSS_TYPES.join(', ')} here.`
+          : `"${value}" is not a per-dataset loss type. Use one of ${DATASET_LOSS_TYPES.join(', ')}.`,
+      });
+    }
+
+    if (hasValue(dataset, 'loss_type')) {
+      const lossTarget = String((train as any)?.loss_target || 'noise');
+      const bypass = String((dataset as any)?.unconditional_path || '')
+        ? 'this dataset sets Unconditional Path, which trains through the guided loss'
+        : lossTarget === 'source' || lossTarget === 'unaugmented'
+          ? `Loss Target is "${lossTarget}", which computes a fixed weighted MSE`
+          : '';
+      if (bypass) {
+        add({
+          id: `dataset.${index}.loss_type.bypass`,
+          path: `datasets[${index}].loss_type`,
+          severity: 'error',
+          section: label,
+          target: `dataset-${index}-aux`,
+          title: 'Loss type is not applied here',
+          message: `This dataset sets Loss Type, but ${bypass}. The per-dataset choice only reaches the standard diffusion loss.`,
+        });
+      }
+    }
+
     if (datasetHighpass !== null && (datasetHighpass < 0 || datasetHighpass > 4)) {
       add({
         id: `dataset.${index}.loss_highpass_bands.range`,
@@ -459,7 +567,8 @@ export function auditJobConfig({ config, arch }: AuditContext): AuditIssue[] {
         message: 'High-pass bands must be between 0 (normal loss) and 4.',
       });
     }
-    if (datasetHighpass !== null && datasetHighpass > 0 && lossType !== 'mse') {
+    if (effectiveHighpass > 0 && datasetLossType !== 'mse') {
+      const inherited = datasetHighpass === null ? ' (inherited from the job)' : '';
       add({
         id: `dataset.${index}.loss_highpass_bands.loss_type`,
         path: `datasets[${index}].loss_highpass_bands`,
@@ -467,19 +576,9 @@ export function auditJobConfig({ config, arch }: AuditContext): AuditIssue[] {
         section: label,
         target: `dataset-${index}-aux`,
         title: 'High-pass loss needs MSE',
-        message: `This dataset uses the high-pass loss but Loss Type is "${lossType}". Choose Mean Squared Error.`,
-      });
-    }
-    if (datasetHighpass !== null && datasetHighpass > 0 && datasets.length > 1 && asNumber(train?.batch_size) !== 1) {
-      add({
-        id: `dataset.${index}.loss_highpass_bands.mixed_batch`,
-        path: `datasets[${index}].loss_highpass_bands`,
-        severity: 'error',
-        section: label,
-        target: `dataset-${index}-aux`,
-        title: 'High-pass loss needs a homogeneous batch',
         message:
-          'A per-dataset high-pass band count applies to the whole batch. Use batch_size 1 or a batch containing only this dataset.',
+          `This dataset resolves to Loss Type "${datasetLossType}" with High-Pass Bands ${effectiveHighpass}${inherited}. ` +
+          'The high-pass loss defines its own residual metric, so it requires Mean Squared Error: set this dataset to MSE or its bands to 0.',
       });
     }
 

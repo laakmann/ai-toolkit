@@ -605,14 +605,117 @@ test('per-dataset high-pass bands errors without mse', () => {
   assert.equal(issue?.severity, 'error');
 });
 
-test('per-dataset high-pass bands needs a homogeneous batch', () => {
+test('per-dataset high-pass bands are applied per sample', () => {
+  // No homogeneous-batch rule any more: the trainer slices the residual, so two
+  // datasets may use different band counts in the same batch.
   const config = baseConfig({
     train: { batch_size: 2 },
     dataset: { loss_highpass_bands: 2 },
   });
-  config.config.process[0].datasets.push({ folder_path: '/data/b', resolution: [512], num_frames: 1 });
+  config.config.process[0].datasets.push({
+    folder_path: '/data/b',
+    resolution: [512],
+    num_frames: 1,
+    loss_highpass_bands: 0,
+  });
   const issues = auditJobConfig({ config, arch });
-  const issue = issues.find(item => item.id.includes('loss_highpass_bands.mixed_batch'));
+  assert.equal(issues.find(item => item.id.includes('mixed_batch')), undefined);
+  assert.equal(issues.find(item => item.severity === 'error'), undefined);
+});
+
+test('per-dataset loss type accepts the elementwise metrics', () => {
+  for (const loss_type of ['mse', 'mae', 'pseudo_huber']) {
+    const issues = auditJobConfig({ config: baseConfig({ dataset: { loss_type } }), arch });
+    assert.deepEqual(issues, [], `unexpected issues for ${loss_type}`);
+  }
+});
+
+test('per-dataset loss type rejects batch-level metrics by name', () => {
+  for (const loss_type of ['wavelet', 'band', 'stepped', 'mean_flow']) {
+    const issues = auditJobConfig({ config: baseConfig({ dataset: { loss_type } }), arch });
+    const issue = issues.find(item => item.id === 'dataset.0.loss_type.unsupported');
+    assert.ok(issue, `expected unsupported error for ${loss_type}`);
+    assert.equal(issue?.severity, 'error');
+  }
+});
+
+test('per-dataset loss type rejects an unknown value', () => {
+  const issues = auditJobConfig({ config: baseConfig({ dataset: { loss_type: 'msee' } }), arch });
+  const issue = issues.find(item => item.id === 'dataset.0.loss_type.invalid');
   assert.ok(issue);
   assert.equal(issue?.severity, 'error');
+});
+
+test('dataset loss type contradicts inherited high-pass bands', () => {
+  // the dataset overrides the metric but inherits the job's bands: the pair has
+  // to be checked together or the high-pass loss silently replaces the metric
+  const issues = auditJobConfig({
+    config: baseConfig({
+      train: { loss_highpass_bands: 2 },
+      dataset: { loss_type: 'mae' },
+    }),
+    arch,
+  });
+  const issue = issues.find(item => item.id === 'dataset.0.loss_highpass_bands.loss_type');
+  assert.ok(issue);
+  assert.equal(issue?.severity, 'error');
+});
+
+test('dataset loss type is rejected on paths that bypass it', () => {
+  const viaTarget = auditJobConfig({
+    config: baseConfig({
+      train: { loss_target: 'unaugmented' },
+      dataset: { loss_type: 'mae' },
+    }),
+    arch,
+  });
+  assert.ok(viaTarget.some(item => item.id === 'dataset.0.loss_type.bypass'));
+
+  const viaUnconditional = auditJobConfig({
+    config: baseConfig({
+      dataset: { loss_type: 'mae', unconditional_path: '/data/blank' },
+    }),
+    arch,
+  });
+  const issue = viaUnconditional.find(item => item.id === 'dataset.0.loss_type.bypass');
+  assert.ok(issue);
+  assert.match(String(issue?.message), /Unconditional Path/);
+});
+
+test('dataset loss type needs a per-sample global loss type', () => {
+  const issues = auditJobConfig({
+    config: baseConfig({
+      train: { loss_type: 'band' },
+      dataset: { loss_type: 'mse' },
+    }),
+    arch,
+  });
+  const issue = issues.find(item => item.id === 'train.loss_mixed_types.unsupported_global');
+  assert.ok(issue);
+  assert.equal(issue?.severity, 'error');
+});
+
+test('mixed loss types only warn when one batch can hold both', () => {
+  const build = (train: any) => {
+    const config = baseConfig({ train, dataset: { loss_type: 'mse' } });
+    config.config.process[0].datasets.push({
+      folder_path: '/data/b',
+      resolution: [512],
+      num_frames: 1,
+      loss_type: 'pseudo_huber',
+    });
+    return auditJobConfig({ config, arch });
+  };
+
+  // buckets on (default) builds batches inside each dataset, so no mixing
+  assert.equal(build({ batch_size: 2 }).find(item => item.id === 'train.loss_mixed_types.magnitude'), undefined);
+
+  const pooled = build({ batch_size: 2, pool_datasets: true });
+  const issue = pooled.find(item => item.id === 'train.loss_mixed_types.magnitude');
+  assert.ok(issue);
+  assert.equal(issue?.severity, 'info');
+
+  // a tiny delta makes the magnitude gap large enough to warn, not just inform
+  const tiny = build({ batch_size: 2, pool_datasets: true, loss_pseudo_huber_delta: 0.01 });
+  assert.equal(tiny.find(item => item.id === 'train.loss_mixed_types.magnitude')?.severity, 'warning');
 });

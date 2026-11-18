@@ -587,6 +587,31 @@ const docs: { [key: string]: ConfigDoc } = {
       </>
     ),
   },
+  'datasets.loss_type': {
+    title: 'Loss Type (dataset)',
+    description: (
+      <>
+        Optional per-dataset override of Loss Type. Leave it empty to inherit the job's value.
+        <br />
+        <br />
+        Use it when two datasets play different roles. Curated training images can stand a quadratic metric, while a
+        captionless seed or texture set is mostly unlearnable per-image detail, where a metric that stops growing with
+        the error (Pseudo-Huber, or MAE) keeps that tail from steering the step. No timestep or loss multiplier setting
+        does the same thing, because neither changes the shape of the gradient.
+        <br />
+        <br />
+        Only <strong>Mean Squared Error</strong>, <strong>Mean Absolute Error</strong> and{' '}
+        <strong>Pseudo-Huber</strong> are available here: they are applied per sample, so two datasets in one batch can
+        use different metrics without forcing a batch size of 1. Wavelet, band-weighted, stepped recovery and mean flow
+        need the whole batch and can only be set on the job.
+        <br />
+        <br />
+        Mixing metric types is not free: the batch loss is averaged, so it weights each sample by its loss value rather
+        than by its share of the batch, and Pseudo-Huber with a small Delta is numerically much smaller than MSE. Use
+        the dataset's Loss Multiplier to balance them.
+      </>
+    ),
+  },
   'datasets.loss_highpass_bands': {
     title: 'High-Pass Bands (dataset)',
     description: (
@@ -596,8 +621,8 @@ const docs: { [key: string]: ConfigDoc } = {
         <br />
         <br />
         This is the intended way to train a captionless texture or seed dataset: pair it with a low repeat count and a
-        low-noise timestep range, and the dataset can only contribute fine detail. The value applies to a whole batch, so
-        it needs batch size 1 or a batch containing only this dataset. It also requires Loss Type Mean Squared Error.
+        low-noise timestep range, and the dataset can only contribute fine detail. It is applied per sample, so other
+        datasets in the same batch keep their own loss. It also requires Loss Type Mean Squared Error for this dataset.
       </>
     ),
   },

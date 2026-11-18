@@ -7,6 +7,7 @@ import { Checkbox, FormGroup, NumberInput, SelectInput } from '@/components/form
 import TimestepWeightsInput from '@/components/TimestepWeightsInput';
 import DatasetAugmentationsSection from '@/components/DatasetAugmentationsSection';
 import {
+  DATASET_LOSS_TYPE_OPTIONS,
   FIXED_STEP_TIMESTEP_TYPES,
   RANGE_IGNORING_TIMESTEP_TYPES,
   TIMESTEP_BIAS_OPTIONS,
@@ -403,6 +404,17 @@ export default function DatasetTrainingSection({
         </div>
 
         <div className="mt-3 grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
+          <SelectInput
+            label="Loss Type"
+            docKey="datasets.loss_type"
+            value={String((dataset as any).loss_type || '')}
+            disabled={disabled}
+            options={[
+              { value: '', label: `Inherit global (${String(train?.loss_type || 'mse')})` },
+              ...DATASET_LOSS_TYPE_OPTIONS,
+            ]}
+            onChange={value => setDataset('loss_type', value === '' ? undefined : value)}
+          />
           <NumberInput
             label="High-Pass Bands"
             docKey="datasets.loss_highpass_bands"

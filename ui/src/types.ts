@@ -143,6 +143,7 @@ export interface DatasetConfig {
   content_or_style?: string | null;
   timestep_weights?: number[] | null;
   diffusion_loss_weight?: number;
+  loss_type?: string | null;
   loss_highpass_bands?: number | null;
   depth_loss_weight?: number;
   depth_loss_min_t?: number;
