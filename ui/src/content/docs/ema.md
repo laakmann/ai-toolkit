@@ -1,0 +1,87 @@
+---
+title: EMA, and what ema_decay does to the file you ship
+summary: The Exponential Moving Average keeps a second copy of the weights and saves that instead. What decay controls, why the averaged weights are usually better, and where it can surprise you.
+tags: [ema, checkpoints, training]
+order: 20
+---
+
+The EMA checkbox is one of the few training options whose effect you only see after the run, in the file you load. It is a small amount of code doing something with a clean mathematical description, so it is worth one page.
+
+## What it is
+
+While training, the toolkit keeps a **second copy of the trainable weights** (`toolkit/ema.py`). After every optimizer step, that copy is nudged toward the live weights:
+
+```
+shadow ← decay · shadow + (1 − decay) · live
+```
+
+Nothing reads the shadow while training. When a checkpoint is saved, the shadow is swapped into the weights, the file is written, and the live weights are swapped back (`BaseSDTrainProcess.py`, `save()`). Preview samples do the same swap, so **what you eyeball during training and what you ship are the same thing**. Validation is the exception: `val/loss` is computed on the live weights.
+
+The option lives at `train.ema_config` in the job config:
+
+```yaml
+ema_config:
+  use_ema: true
+  ema_decay: 0.99
+```
+
+## Decay maps to the artifact
+
+The whole parameter has three consequences, and they are all functions of the same number:
+
+- the newest step contributes weight `1 − decay`, a step *k* back contributes `(1 − decay) · decay^k`;
+- the effective window is about `1 / (1 − decay)` steps;
+- independent per-step noise comes out with variance multiplied by `(1 − decay) / (1 + decay)`;
+- under steady movement, the shadow trails the live weights by `decay / (1 − decay)` steps.
+
+| `ema_decay` | window | noise variance | lag |
+| --- | --- | --- | --- |
+| 0.99 | ~100 steps | 1/199 | ~99 steps |
+| 0.995 | ~200 steps | 1/399 | ~199 steps |
+| 0.999 | ~1000 steps | 1/1999 | ~999 steps |
+
+So the artifact is not "the model at this step". It is **a weighted average of the recent path**, sitting roughly `lag` steps behind the live weights. That is the entire trade: more decay buys cleaner weights and pays for them with staleness.
+
+## First principles: a low-pass filter
+
+### Noise goes down
+
+With a fixed learning rate, gradient descent never settles. It random-walks inside a small region around the minimum, and the iterate you stop on is one arbitrary member of that region. Averaging the last N iterates lands you near its centre instead of on a random edge. That is the classical reason averaging helps (Polyak and Ruppert both described it), and it is why EMA tends to produce calmer, less grainy results at the same step count.
+
+LoRA makes it more valuable than in a full fine-tune: the trainable delta is a small, low-rank addition on top of a frozen model, so the same *absolute* noise is a much larger *relative* perturbation of the weights that actually carry the concept. Averaging is how you keep a large learning rate — and therefore fast movement — without shipping the jitter that comes with it.
+
+### Lag goes up
+
+Nothing is free. Every step of averaging is a step of delay, and every step of delay is progress you are not shipping. At `0.99` on a 10,000-step run the artifact is about 100 steps (1%) old, which is nothing. At `0.999` it is about 1,000 steps (10%) old, which is a visible amount of learning thrown away and a common reason people conclude "EMA made it worse".
+
+A usable rule: **keep the window at or below 1–2% of total steps.** For 5k–20k steps that means `0.99`. Reach for `0.995` when the run is 40k+ steps, and `0.999` only for 100k+.
+
+## Three things that surprise people
+
+**1. There is no bias correction, so early checkpoints are weak.** The shadow starts at the initial weights — for LoRA, zero — and is never corrected for that (unlike Adam's bias correction). Early artifacts are therefore damped by roughly `1 − decay^t`:
+
+| `ema_decay` | step 100 | step 300 | step 1000 |
+| --- | --- | --- | --- |
+| 0.99 | 63% | 95% | ~100% |
+| 0.999 | 10% | 26% | 63% |
+
+If a preview at step 100–300 looks like nothing is happening, this is usually why, not slow learning.
+
+**2. Decay counts optimizer steps, not images.** EMA is updated once per optimizer step, after `optimizer.step()`. With `gradient_accumulation: 6` and `batch_size: 2`, a `0.99` window covers about 1,200 images, not 200. Changing accumulation changes the wall-clock meaning of a given decay.
+
+**3. Resuming restarts the average.** The shadow is not carried in the checkpoint, so after a resume it re-initialises from the loaded weights. Artifacts saved shortly after a resume are less smoothed than the step number suggests.
+
+## The extra knobs
+
+Both are off by default and rarely needed.
+
+- `use_feedback` pulls the *live* weights toward the shadow on every update, which is a weak restoring force that damps oscillation. Keep `feedback_rate` well below `1 − decay`, or the feedback dominates the optimizer.
+- `param_multiplier` multiplies the live weights on every update, which behaves like weight decay for parameters that have no bias term. `1.0` disables it.
+
+## Picking a value
+
+1. Leave `use_ema` on. The cost is one extra copy of the LoRA weights in memory and one elementwise update per step.
+2. Set `ema_decay` so the window is ~1% of your step count: `0.99` for 10k steps, `0.995` for 40k.
+3. Do not raise decay to "make it smoother". If results are grainy, the EMA window is rarely the cause at 0.99 — loss shape, learning rate and data are.
+4. Evaluate the saved file, not the live progress bar. Sampling already uses the EMA, so previews are a fair preview.
+5. If you are unsure, compare artifacts from the same run: keep a copy without EMA (`use_ema: false`) for a few hundred steps, or branch from a checkpoint.

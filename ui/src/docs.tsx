@@ -355,6 +355,25 @@ const docs: { [key: string]: ConfigDoc } = {
       </>
     ),
   },
+  'train.ema_config': {
+    title: 'EMA (Exponential Moving Average)',
+    description: (
+      <>
+        Keeps a second copy of the trainable weights and saves that instead of the last step. After every optimizer
+        step the copy is nudged toward the live weights: <code>shadow = decay * shadow + (1 - decay) * live</code>.
+        <br />
+        <br />
+        The decay is the size of the averaging window: <code>1 / (1 - decay)</code> steps. That window is what makes
+        the saved file calmer than the live weights, and it is also what makes the file lag behind by roughly the same
+        number of steps. Keep the window around 1% of your total steps — <code>0.99</code> for a 10k step run,
+        <code>0.995</code> for 40k.
+        <br />
+        <br />
+        Sampling previews use the EMA too, so what you see during training matches what is saved.
+      </>
+    ),
+    href: '/docs?a=ema',
+  },
   'train.do_differential_guidance': {
     title: 'Differential Guidance',
     description: (

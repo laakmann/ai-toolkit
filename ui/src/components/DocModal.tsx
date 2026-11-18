@@ -1,6 +1,8 @@
 'use client';
 import { createGlobalState } from 'react-global-hooks';
 import { Dialog, DialogBackdrop, DialogPanel, DialogTitle } from '@headlessui/react';
+import Link from 'next/link';
+import { ArrowRight } from 'lucide-react';
 import React from 'react';
 import { ConfigDoc } from '@/types';
 
@@ -38,6 +40,16 @@ export default function DocModal() {
                     {doc?.title || 'Confirm Action'}
                   </DialogTitle>
                   <div className="mt-2 text-sm text-gray-200">{doc?.description}</div>
+                  {doc?.href && (
+                    <Link
+                      href={doc.href}
+                      onClick={onClose}
+                      className="mt-3 inline-flex items-center gap-1 text-sm text-sky-400 hover:text-sky-300"
+                    >
+                      Read more in Documents
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </Link>
+                  )}
                 </div>
               </div>
             </div>

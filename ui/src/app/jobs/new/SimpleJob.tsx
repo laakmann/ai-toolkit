@@ -938,7 +938,7 @@ export default function SimpleJob({
                 </div>
               )}
               <div>
-                <FormGroup label="EMA (Exponential Moving Average)">
+                <FormGroup label="EMA (Exponential Moving Average)" docKey="train.ema_config">
                   <Checkbox
                     label="Use EMA"
                     className="pt-1"

@@ -481,6 +481,8 @@ export interface CaptionJobConfig {
 export interface ConfigDoc {
   title: string | React.ReactNode;
   description: React.ReactNode;
+  /** Deep link to a Documents article, shown as "Read more" in the modal. */
+  href?: string;
 }
 
 export interface SelectOption {
