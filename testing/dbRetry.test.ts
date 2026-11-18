@@ -88,3 +88,21 @@ test('describeError keeps the code and the last message line', () => {
   assert.equal(describeError(new Error('boom')), 'boom');
   assert.equal(describeError(Object.assign(new Error('x'), { code: 'P2025' })), 'P2025: x');
 });
+
+test('describeError names a stale Prisma client instead of a phantom typo', () => {
+  // Verbatim shape of the production failure: the schema has `sample_now`,
+  // the generated client does not, so Prisma reports it as an unknown argument.
+  const error = new Error(
+    'Invalid `prisma.job.update()` invocation:\n\n' +
+      'Unknown argument `sample_now`. Did you mean `save_now`? Available options are marked with ?.',
+  );
+
+  const described = describeError(error);
+  assert.match(described, /Unknown argument `sample_now`/);
+  assert.match(described, /npm run update_db/);
+  assert.match(described, /Prisma client predates/);
+
+  // Unrelated failures must not grow the hint.
+  assert.doesNotMatch(describeError(new Error('database is locked')), /update_db/);
+  assert.doesNotMatch(describeError(new Error('Record to update not found')), /update_db/);
+});

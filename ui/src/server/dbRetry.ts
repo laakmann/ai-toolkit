@@ -21,13 +21,26 @@ export const isRetryableDbError = (error: unknown): boolean => {
   return typeof message === 'string' && RETRYABLE_MESSAGE.test(message);
 };
 
+/**
+ * Prisma validates `data:` keys against the generated client, not against the
+ * schema file. When the two drift -- a column was added to the schema but
+ * `prisma generate` never ran in this image -- the error reads like a typo in
+ * our own code ("Unknown argument `sample_now`. Did you mean `save_now`?"),
+ * which points the search at the source instead of at the deployment. Name the
+ * real cause, because the fix is a regeneration, not an edit.
+ */
+const STALE_CLIENT_HINT =
+  'the server\'s Prisma client predates ui/prisma/schema.prisma; run "npm run update_db" in ui/ and restart';
+
+const isStaleClientError = (text: string): boolean => /Unknown argument/i.test(text);
+
 /** Short, user-facing reason for an error, so an API response can say what broke. */
 export const describeError = (error: unknown): string => {
   if (!error || typeof error !== 'object') return String(error);
   const { code, message } = error as { code?: unknown; message?: unknown };
   const text = typeof message === 'string' ? message.split('\n').filter(Boolean).pop() || message : '';
-  if (typeof code === 'string' && text) return `${code}: ${text}`;
-  return text || String(error);
+  const reason = typeof code === 'string' && text ? `${code}: ${text}` : text || String(error);
+  return isStaleClientError(text) ? `${reason} (${STALE_CLIENT_HINT})` : reason;
 };
 
 /**
