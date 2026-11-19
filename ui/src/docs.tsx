@@ -457,6 +457,7 @@ const docs: { [key: string]: ConfigDoc } = {
         from this dataset.
       </>
     ),
+    href: '/docs?a=donor-textures',
   },
   'train.audio_loss_multiplier': {
     title: 'Audio Loss Multiplier',
@@ -636,6 +637,7 @@ const docs: { [key: string]: ConfigDoc } = {
         the dataset's Loss Multiplier to balance them.
       </>
     ),
+    href: '/docs?a=donor-textures',
   },
   'datasets.loss_highpass_bands': {
     title: 'High-Pass Bands (dataset)',
@@ -650,6 +652,7 @@ const docs: { [key: string]: ConfigDoc } = {
         datasets in the same batch keep their own loss. It also requires Loss Type Mean Squared Error for this dataset.
       </>
     ),
+    href: '/docs?a=donor-textures',
   },
   'train.lr_scheduler': {
     title: 'LR Scheduler',
