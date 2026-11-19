@@ -2575,9 +2575,16 @@ class BaseSDTrainProcess(BaseTrainProcess):
             # report the expected mix so fractional repeats / seed datasets are
             # verifiable from the log instead of by hand
             if self.accelerator.is_main_process:
+                # One loop iteration consumes gradient_accumulation batches. A
+                # reg loader takes every other iteration, so only half of them
+                # draw from the training stream.
+                batches_per_step = max(1, self.train_config.gradient_accumulation)
+                if self.datasets_reg is not None:
+                    batches_per_step /= 2
                 print_sampling_report(
                     get_dataloader_datasets(self.data_loader),
                     total_steps=max(0, self.train_config.steps - self.step_num),
+                    batches_per_step=batches_per_step,
                 )
         if self.datasets_reg is not None:
             self.data_loader_reg = get_dataloader_from_datasets(

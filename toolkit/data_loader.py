@@ -785,14 +785,18 @@ def _sampling_label(dataset) -> str:
     return label
 
 
-def sampling_report(datasets, total_steps=None) -> List[dict]:
+def sampling_report(datasets, total_steps=None, batches_per_step=1) -> List[dict]:
     """Expected sampler statistics for a built list of datasets.
 
-    ``share`` is the fraction of optimizer draws (steps) a dataset is expected to
-    receive. ``visits_per_item`` is that share spread over the run and over the
-    dataset's file items, and ``never_seen`` is ``exp(-visits_per_item)``, the
-    chance a given item is never drawn at all. With the normal shuffle path all
-    items are visited exactly once per epoch, so ``never_seen`` is reported as 0.
+    ``share`` is the fraction of draws a dataset is expected to receive.
+    ``batches_per_step`` is how many batches one loop iteration consumes
+    (``gradient_accumulation``, halved when a reg loader takes alternate steps),
+    because ``total_steps`` counts loop iterations -- optimizer steps, not
+    batches. A batch is ``batch_size`` images whether or not buckets are on, so
+    ``visits_per_item`` is the images drawn divided by the dataset's file items,
+    and ``never_seen`` is ``exp(-visits_per_item)``, the chance a given item is
+    never drawn at all. With the normal shuffle path all items are visited
+    exactly once per epoch, so ``never_seen`` is reported as 0.
 
     These are expectations. The weighted sampler draws with replacement, so
     individual epochs can miss items even when the run average is healthy.
@@ -806,20 +810,21 @@ def sampling_report(datasets, total_steps=None) -> List[dict]:
             'items': len(dataset.file_list),
             'indices': len(weights),
             'mass': float(sum(weights)),
-            'images_per_draw': dataset.batch_size if dataset.dataset_config.buckets else 1,
+            'batch_size': max(1, int(dataset.batch_size)),
         })
 
     total_mass = sum(row['mass'] for row in rows)
     draws_per_epoch = max(1, int(round(total_mass))) if weighted else None
     total_steps = None if total_steps is None else max(0, int(total_steps))
+    batches_per_step = max(0.0, float(batches_per_step))
 
     for row in rows:
         share = row['mass'] / total_mass if total_mass > 0 else 0.0
         row['share'] = share
         row['draws_per_epoch'] = draws_per_epoch * share if weighted else row['indices']
         if total_steps is not None and row['items'] > 0:
-            draws = share * total_steps
-            visits = draws * row['images_per_draw'] / row['items']
+            images = share * total_steps * batches_per_step * row['batch_size']
+            visits = images / row['items']
             row['visits_per_item'] = visits
             row['never_seen'] = math.exp(-visits) if weighted else 0.0
         else:
@@ -828,23 +833,28 @@ def sampling_report(datasets, total_steps=None) -> List[dict]:
     return rows
 
 
-def print_sampling_report(datasets, total_steps=None) -> None:
+def print_sampling_report(datasets, total_steps=None, batches_per_step=1) -> None:
     """Log the expected dataset mix once, so fractional repeats are verifiable."""
     datasets = list(datasets)
     if not datasets:
         return
-    rows = sampling_report(datasets, total_steps=total_steps)
+    rows = sampling_report(
+        datasets, total_steps=total_steps, batches_per_step=batches_per_step
+    )
     weighted = uses_weighted_sampler(datasets)
+    per_step = (
+        f", {batches_per_step:g} batches/step" if batches_per_step != 1 else ""
+    )
     if weighted:
         draws = max(1, int(round(sum(row['mass'] for row in rows))))
         print_acc(
             f"[AITK] Sampling: weighted random with replacement "
-            f"({draws} draws per epoch, expected values over the whole run)"
+            f"({draws} draws per epoch{per_step}, expected values over the whole run)"
         )
     else:
         print_acc(
             "[AITK] Sampling: shuffle without replacement "
-            "(every item once per epoch, exact coverage)"
+            f"(every item once per epoch{per_step}, exact coverage)"
         )
     for row in rows:
         visits = row['visits_per_item']

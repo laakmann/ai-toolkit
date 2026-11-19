@@ -112,6 +112,35 @@ def test_bucketed_batch_shares():
     print("  PASS test_bucketed_batch_shares")
 
 
+def test_batches_per_step_scales_visits():
+    ds_a = make_dataset("/data/character", [1.0] * 10, repeats=[0.5])
+    # 10 iterations at 6 batches each = 60 images over 10 items
+    rows = sampling_report([ds_a], total_steps=10, batches_per_step=6)
+    close(rows[0]["visits_per_item"], 6.0)
+    close(rows[0]["never_seen"], math.exp(-6.0))
+
+    # a reg loader takes alternate iterations: 3 training batches per step
+    rows = sampling_report([ds_a], total_steps=10, batches_per_step=3)
+    close(rows[0]["visits_per_item"], 3.0)
+    close(rows[0]["never_seen"], math.exp(-3.0))
+    print("  PASS test_batches_per_step_scales_visits")
+
+
+def test_batches_per_step_with_bucketed_batches():
+    ds = make_dataset(
+        "/data/seed",
+        [1.0] * 4,
+        batch_size=2,
+        bucket_batches=[[0, 1], [2, 3]],
+        repeats=[0.5],
+    )
+    rows = sampling_report([ds], total_steps=8, batches_per_step=6)
+    # 8 steps x 6 batches x 2 images over 4 items
+    close(rows[0]["visits_per_item"], 24.0)
+    close(rows[0]["never_seen"], math.exp(-24.0))
+    print("  PASS test_batches_per_step_with_bucketed_batches")
+
+
 def test_integer_repeats_report_exact_coverage():
     ds_a = make_dataset("/data/character", [1.0, 1.0], repeats=[1.0])
     ds_b = make_dataset("/data/seed", [1.0, 1.0, 1.0, 1.0], repeats=[1.0])
@@ -142,7 +171,7 @@ def test_pooled_label_and_unknown_run_length():
 def test_print_does_not_raise():
     ds_a = make_dataset("/data/character", [1.0, 1.0], repeats=[1.0])
     ds_b = make_dataset("/data/seed", [0.1] * 4, repeats=[0.1])
-    print_sampling_report([ds_a, ds_b], total_steps=100)
+    print_sampling_report([ds_a, ds_b], total_steps=100, batches_per_step=3)
     print("  PASS test_print_does_not_raise")
 
 
@@ -152,6 +181,8 @@ if __name__ == "__main__":
     test_uses_weighted_sampler()
     test_plain_dataset_shares()
     test_bucketed_batch_shares()
+    test_batches_per_step_scales_visits()
+    test_batches_per_step_with_bucketed_batches()
     test_integer_repeats_report_exact_coverage()
     test_pooled_label_and_unknown_run_length()
     test_print_does_not_raise()
