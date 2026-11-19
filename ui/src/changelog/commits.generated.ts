@@ -5,12 +5,13 @@ import type { ChangelogCommit, ChangelogRange } from './types';
 export const CHANGELOG_BASE: ChangelogRange = {
   baseCommit: "4a7f28532ed6fe81d9f8c00718878bb3b8739015",
   baseVersion: "0.13.42",
-  headCommit: "0996917a0fe341358bdc53f50ef82ec5f8121fb7",
+  headCommit: "0c5157a5dcc2a85342b1a258fefd1021465fbde1",
   branch: "test",
   generatedAt: "2026-11-18",
 };
 
 export const CHANGELOG_COMMITS: ChangelogCommit[] = [
+  { hash: "0c5157a5dcc2a85342b1a258fefd1021465fbde1", shortHash: "0c5157a5", date: "2026-11-18", type: "chore", scope: "changelog", subject: "note the sampling-report accumulation fix" },
   { hash: "0996917a0fe341358bdc53f50ef82ec5f8121fb7", shortHash: "0996917a", date: "2026-11-18", type: "docs", scope: "ui", subject: "how to use donor texture images" },
   { hash: "85680c51cf51d9c4cc44ef544b4595707622dc03", shortHash: "85680c51", date: "2026-11-18", type: "fix", scope: "training", subject: "count accumulation in the startup sampling report" },
   { hash: "fcab883887115a950049c04883069103e486e54b", shortHash: "fcab8838", date: "2026-11-18", type: "chore", scope: "changelog", subject: "regenerate the commit appendix" },
