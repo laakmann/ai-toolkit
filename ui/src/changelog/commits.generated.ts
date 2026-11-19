@@ -5,15 +5,17 @@ import type { ChangelogCommit, ChangelogRange } from './types';
 export const CHANGELOG_BASE: ChangelogRange = {
   baseCommit: "4a7f28532ed6fe81d9f8c00718878bb3b8739015",
   baseVersion: "0.13.42",
-  headCommit: "67c8f14800f227a0fd3c6435c7481fc5007243fc",
+  headCommit: "0996917a0fe341358bdc53f50ef82ec5f8121fb7",
   branch: "test",
   generatedAt: "2026-11-18",
 };
 
 export const CHANGELOG_COMMITS: ChangelogCommit[] = [
+  { hash: "0996917a0fe341358bdc53f50ef82ec5f8121fb7", shortHash: "0996917a", date: "2026-11-18", type: "docs", scope: "ui", subject: "how to use donor texture images" },
+  { hash: "85680c51cf51d9c4cc44ef544b4595707622dc03", shortHash: "85680c51", date: "2026-11-18", type: "fix", scope: "training", subject: "count accumulation in the startup sampling report" },
+  { hash: "fcab883887115a950049c04883069103e486e54b", shortHash: "fcab8838", date: "2026-11-18", type: "chore", scope: "changelog", subject: "regenerate the commit appendix" },
   { hash: "67c8f14800f227a0fd3c6435c7481fc5007243fc", shortHash: "67c8f148", date: "2026-11-18", type: "chore", scope: "changelog", subject: "note the EMA window hint" },
   { hash: "be23030a0b3c576279efb0edcf0e4927916bd88d", shortHash: "be23030a", date: "2026-11-18", type: "feat", scope: "ui", subject: "show what an EMA decay actually averages over" },
-  { hash: "752d22bdffafe066cd54484d1b8588bf9a43e592", shortHash: "752d22bd", date: "2026-11-18", type: "chore", scope: "changelog", subject: "regenerate the commit appendix" },
   { hash: "0daf903e16f622a42a31ee4242f5bff5ddd6d3ce", shortHash: "0daf903e", date: "2026-11-18", type: "docs", scope: "ui", subject: "correct what a resume does to the EMA average" },
   { hash: "16b3043c60484e04b441fce9a89271121a280f5c", shortHash: "16b3043c", date: "2026-11-18", type: "chore", scope: "changelog", subject: "note the Documents tab" },
   { hash: "de55e1c5352ff4369638830ecb43df546a23aabd", shortHash: "de55e1c5", date: "2026-11-18", type: "feat", scope: "ui", subject: "Documents tab backed by markdown files in the repo" },

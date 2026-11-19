@@ -4,6 +4,24 @@ export const CHANGELOG_REPO_URL = 'https://github.com/laakmann/ai-toolkit';
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    id: 'sampling-report-accumulation',
+    title: 'The startup sampling report counts gradient accumulation',
+    summary:
+      'The `[AITK] Sampling:` lines are what a seed or texture dataset\'s share is checked against, but they were computed as if one optimizer step were one loader draw. With gradient accumulation that understated visits per image and overstated how much of the set is never drawn.',
+    bullets: [
+      'Visits per item now scale with `train.gradient_accumulation`, because a loop iteration consumes that many batches, and are halved when a reg dataset takes alternate iterations. That is how the loader actually runs, not an approximation.',
+      'When the factor is not 1 the header prints `N batches/step`, so the visits figure can be read without knowing the loop structure.',
+      'Per-dataset batch sizes are used too: a batch is `batch_size` images whether or not buckets are on, so bucketed and unbucketed loaders agree.',
+      'This changes the arithmetic for a large donor set. 2,000 donor images at 8% with accumulation 6 need ~4,200 steps for one expected visit each, not the ~25,000 the old one-draw-per-step figure implied.',
+    ],
+    date: '2026-11-18',
+    kind: 'fix',
+    area: 'datasets',
+    commits: ['85680c51'],
+    where: [{ label: 'Job → log (sampling lines at startup)', href: '/jobs' }],
+    configKeys: ['train.gradient_accumulation', 'datasets[].num_repeats'],
+  },
+  {
     id: 'ema-window-hint',
     title: 'EMA decay now says what it averages over',
     summary:
