@@ -197,6 +197,11 @@ class ExponentialMovingAverage:
         `copy_to` method. After validation (or model saving), use this to
         restore the former parameters.
 
+        The stored copy is released once it has been copied back. It is only
+        needed while the averaged weights are in place, and keeping it resident
+        would hold a second full copy of every trainable parameter for the rest
+        of the run (GBs for a rank-128 LoRA held in fp32).
+
         Args:
             parameters: Iterable of `torch.nn.Parameter`; the parameters to be
                 updated with the stored parameters. If `None`, the
@@ -211,6 +216,7 @@ class ExponentialMovingAverage:
         parameters = self._get_parameters(parameters)
         for c_param, param in zip(self.collected_params, parameters):
             param.data.copy_(c_param.data)
+        self.collected_params = None
 
     @contextlib.contextmanager
     def average_parameters(
