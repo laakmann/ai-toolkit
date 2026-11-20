@@ -47,7 +47,12 @@ from toolkit.lorm import convert_diffusers_unet_to_lorm, count_parameters, print
 from toolkit.lycoris_special import LycorisSpecialNetwork
 from toolkit.models.decorator import Decorator
 from toolkit.network_mixins import Network
-from toolkit.optimizer import get_optimizer
+from toolkit.optimizer import (
+    get_optimizer,
+    optimizer_state_mismatch_reason,
+    package_optimizer_state,
+    unpack_optimizer_state,
+)
 from toolkit.paths import CONFIG_ROOT
 from toolkit.progress_bar import ToolkitProgressBar
 from toolkit.prompt_utils import concat_prompt_embeds
@@ -958,11 +963,9 @@ class BaseSDTrainProcess(BaseTrainProcess):
             try:
                 filename = f'optimizer.pt'
                 file_path = os.path.join(self.save_root, filename)
-                try:
-                    state_dict = unwrap_model(self.optimizer).state_dict()
-                except Exception as e:
-                    state_dict = self.optimizer.state_dict()
-                torch.save(state_dict, file_path)
+                # tag the producer so a resume with another optimizer type refuses the file
+                # instead of loading incompatible state keys (see optimizer.load_state_dict)
+                torch.save(package_optimizer_state(self.optimizer), file_path)
                 print_acc(f"Saved optimizer to {file_path}")
             except Exception as e:
                 print_acc(e)
@@ -2511,7 +2514,16 @@ class BaseSDTrainProcess(BaseTrainProcess):
                 try:
                     print_acc(f"Loading optimizer state from {optimizer_state_file_path}")
                     optimizer_state_dict = torch.load(optimizer_state_file_path, weights_only=True)
-                    optimizer.load_state_dict(optimizer_state_dict)
+                    mismatch = optimizer_state_mismatch_reason(optimizer_state_dict, optimizer)
+                    if mismatch is not None:
+                        # Loading anyway would either crash on the first step (bitsandbytes
+                        # state1) or silently train on another optimizer's moments.
+                        print_acc(
+                            f"Not loading optimizer state from {optimizer_state_file_path}: {mismatch}"
+                        )
+                        print_acc("Starting this optimizer from a fresh state; model weights still resume.")
+                    else:
+                        optimizer.load_state_dict(unpack_optimizer_state(optimizer_state_dict))
                     del optimizer_state_dict
                     flush()
                 except Exception as e:

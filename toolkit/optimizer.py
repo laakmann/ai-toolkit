@@ -1,4 +1,11 @@
+from typing import Optional
+
 import torch
+
+
+# Tag written alongside a saved optimizer state so a resume can tell which optimizer
+# produced it. Bump only if the payload layout changes.
+OPTIMIZER_STATE_FORMAT = "aitk-optimizer-state-v1"
 
 
 def get_optimizer(
@@ -117,3 +124,101 @@ def get_optimizer(
     else:
         raise ValueError(f'Unknown optimizer type {optimizer_type}')
     return optimizer
+
+
+def unwrap_optimizer(optimizer):
+    """Return the real optimizer underneath framework wrappers.
+
+    ``accelerate.utils.unwrap_model`` only understands model wrappers, so the object held on
+    the process can still be an ``AcceleratedOptimizer`` after ``accelerator.prepare``. Peel
+    those wrappers (anything exposing an inner ``torch.optim.Optimizer`` as ``.optimizer``)
+    so state files record the class that actually owns the moments.
+    """
+    seen = set()
+    while id(optimizer) not in seen:
+        seen.add(id(optimizer))
+        inner = getattr(optimizer, "optimizer", None)
+        if not isinstance(inner, torch.optim.Optimizer):
+            break
+        optimizer = inner
+    return optimizer
+
+
+def optimizer_class_name(optimizer) -> str:
+    cls = type(unwrap_optimizer(optimizer))
+    return f"{cls.__module__}.{cls.__qualname__}"
+
+
+def package_optimizer_state(optimizer) -> dict:
+    """Wrap an optimizer state dict with the optimizer that produced it.
+
+    ``torch.optim.Optimizer.load_state_dict`` copies parameter state keys verbatim, so loading
+    a torch AdamW file (``exp_avg``/``exp_avg_sq``) into bitsandbytes AdamW8bit (``state1``/
+    ``state2``) "succeeds" and then raises ``KeyError: 'state1'`` on the first step. Recording
+    the producer lets the loader refuse the mismatch up front.
+    """
+    real = unwrap_optimizer(optimizer)
+    return {
+        "format": OPTIMIZER_STATE_FORMAT,
+        "optimizer": optimizer_class_name(real),
+        "state": real.state_dict(),
+    }
+
+
+def unpack_optimizer_state(state_dict: dict) -> dict:
+    """Return the bare optimizer state dict from a packaged (or legacy, untagged) file."""
+    if isinstance(state_dict, dict) and state_dict.get("format") == OPTIMIZER_STATE_FORMAT:
+        return state_dict["state"]
+    return state_dict
+
+
+def _first_param_state_keys(state_dict: dict) -> set:
+    state = state_dict.get("state") if isinstance(state_dict, dict) else None
+    if not isinstance(state, dict):
+        return set()
+    for value in state.values():
+        if isinstance(value, dict) and value:
+            return set(value.keys())
+    return set()
+
+
+def _is_bitsandbytes(optimizer) -> bool:
+    module = type(unwrap_optimizer(optimizer)).__module__ or ""
+    return module.split(".")[0] == "bitsandbytes"
+
+
+def optimizer_state_mismatch_reason(state_dict, optimizer) -> Optional[str]:
+    """Why ``state_dict`` cannot be loaded into ``optimizer``, or None when it can.
+
+    Files written by this version carry the producing class, so switching optimizer type is
+    always caught. Files written before the tag existed are checked by state-key family:
+    bitsandbytes stores ``state1``/``state2`` while the other shipped optimizers use different
+    names (``exp_avg``, ``momentum_buffer``, ...), so a bitsandbytes/torch mix is still refused.
+    Other legacy mismatches load as before.
+    """
+    if not isinstance(state_dict, dict):
+        return "the file is not an optimizer state dict"
+
+    if state_dict.get("format") == OPTIMIZER_STATE_FORMAT:
+        saved = state_dict.get("optimizer")
+        current = optimizer_class_name(optimizer)
+        if saved != current:
+            return f"it was saved by {saved}, but this run uses {current}"
+        return None
+
+    keys = _first_param_state_keys(state_dict)
+    if not keys:
+        return None
+    saved_8bit = "state1" in keys or "state2" in keys
+    current_8bit = _is_bitsandbytes(optimizer)
+    if saved_8bit and not current_8bit:
+        return (
+            f"it holds bitsandbytes state ({', '.join(sorted(keys))}), but this run uses "
+            f"{optimizer_class_name(optimizer)}"
+        )
+    if current_8bit and not saved_8bit:
+        return (
+            f"it holds torch-style state ({', '.join(sorted(keys))}), but this run uses "
+            f"{optimizer_class_name(optimizer)}"
+        )
+    return None
