@@ -4,6 +4,28 @@ export const CHANGELOG_REPO_URL = 'https://github.com/laakmann/ai-toolkit';
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    id: 'sample-slots-history-preview',
+    title: 'Sample prompts are editable slots, old images keep the prompt that made them, and a prompt can be previewed',
+    summary:
+      'The Samples tab used to map images to prompts by position, so editing or reordering prompts relabelled history and there was no way to see an edited prompt without resuming the trainer. Prompts now carry a stable slot ID, each sampling round records what produced every file, and a preview button renders one prompt against a saved checkpoint with the resident inference engine.',
+    bullets: [
+      'Add, remove, reorder, and edit prompts in **Samples → Edit Prompts**. A column stays attached to its prompt; adding one creates a new column from the next round onward, and deleting one removes it from future rounds without touching historical images.',
+      'The trainer writes `samples/.rounds/<round>.json` after every sampling round with the prompt, seed, size, and settings for each file. New images label themselves from that manifest; older images fall back to the per-run `configs/*.json` archive for their step, then to the current config.',
+      'The viewer shows **Prompt used** and adds **Current prompt** only when they differ. Rows align by slot ID and render a blank cell where a round had no image, instead of shifting the rest of the row.',
+      'Saving while a running job has a resident text encoder applies on the next sampling round via a hidden `.sample_config_reload` flag file — no database migration. If the text encoder is unloaded or embeddings are cached, the config is saved and the UI says it applies on the next resume.',
+      'Preview renders one prompt with the inference engine on a free GPU, using the latest saved checkpoint by default (or the base model). Preview is limited to LoRA-style jobs; full fine-tunes and adapter/embedding-only runs link to the Generate page instead. Results stay in `previews/` and never enter the samples grid.',
+      'Existing sample files are never renamed or moved, the `samples` API keeps its `string[]` field, and reverting leaves no schema drift. The new Documents article covers the full behaviour.',
+    ],
+    date: '2026-11-20',
+    kind: 'feature',
+    area: 'training',
+    commits: ['321486b8'],
+    where: [
+      { label: 'Job → Samples → Edit Prompts', href: '/jobs' },
+      { label: 'Docs → Sample prompts, slots, and previews', href: '/docs?a=sample-prompts' },
+    ],
+  },
+  {
     id: 'ema-restore-frees-copy',
     title: 'EMA stops keeping a second copy of the weights for the rest of the run',
     summary:

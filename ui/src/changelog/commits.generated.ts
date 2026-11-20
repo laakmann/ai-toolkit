@@ -5,12 +5,15 @@ import type { ChangelogCommit, ChangelogRange } from './types';
 export const CHANGELOG_BASE: ChangelogRange = {
   baseCommit: "4a7f28532ed6fe81d9f8c00718878bb3b8739015",
   baseVersion: "0.13.42",
-  headCommit: "fe869c1ddaaf8e76840eafb0f29a574fbf743af6",
+  headCommit: "321486b8214def9a2c786a3b3121ba9645184b72",
   branch: "test",
-  generatedAt: "2026-11-19",
+  generatedAt: "2026-11-20",
 };
 
 export const CHANGELOG_COMMITS: ChangelogCommit[] = [
+  { hash: "321486b8214def9a2c786a3b3121ba9645184b72", shortHash: "321486b8", date: "2026-11-20", type: "feat", scope: "sampling", subject: "stable sample slots, historical labels, and prompt preview" },
+  { hash: "35774bd524c31ebf7c9403110cc2dc77e9ac1558", shortHash: "35774bd5", date: "2026-11-19", type: "docs", scope: "ui", subject: "note the allocation flush in the Low VRAM help" },
+  { hash: "593b07fea467ac6aad1c18581de370758721347d", shortHash: "593b07fe", date: "2026-11-19", type: "chore", scope: "changelog", subject: "note the EMA copy release" },
   { hash: "fe869c1ddaaf8e76840eafb0f29a574fbf743af6", shortHash: "fe869c1d", date: "2026-11-19", type: "docs", scope: "ui", subject: "explain where VRAM goes and what the memory switches do" },
   { hash: "a4af315ba2f74b43998c9ec857700aeb959f5ada", shortHash: "a4af315b", date: "2026-11-19", type: "fix", scope: "ema", subject: "release the saved parameter copy after restore" },
   { hash: "78f2bb9e21f93f16fe40c64af4b48b9bc3ca27b8", shortHash: "78f2bb9e", date: "2026-11-19", type: "chore", scope: "changelog", subject: "note the optimizer-state resume fix" },
