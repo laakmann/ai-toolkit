@@ -268,8 +268,9 @@ const docs: { [key: string]: ConfigDoc } = {
         text embeddings.
         <br />
         <br />
-        Slow to start (quantization and fusing run on the CPU), normal speed to train. If you need model weights off
-        the GPU during training itself, that is Layer Offloading.
+        Slow to start (quantization and fusing run on the CPU), then full speed. The only per-step cost is a small
+        allocator flush between gradient-accumulation micro-batches, which is there to keep fragmentation from
+        causing an OOM. If you need model weights off the GPU during training itself, that is Layer Offloading.
       </>
     ),
     href: '/docs?a=vram',
