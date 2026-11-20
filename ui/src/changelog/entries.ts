@@ -4,6 +4,27 @@ export const CHANGELOG_REPO_URL = 'https://github.com/laakmann/ai-toolkit';
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    id: 'ema-restore-frees-copy',
+    title: 'EMA stops keeping a second copy of the weights for the rest of the run',
+    summary:
+      'A preview or save swaps the averaged weights in and the live weights back, using a temporary clone of every trainable parameter. `restore()` copied that clone back but never released it, so from the first preview onward the process held two extra full copies of the trainable set instead of one — several GB for a rank-128 LoRA, which the memory manager could not reclaim.',
+    bullets: [
+      '`restore()` now drops the stored copy after copying it back. Between previews and saves the EMA costs one shadow copy of the trainable weights, not two.',
+      'The temporary copy during a preview or save is unchanged, so the peak at that moment is the same; what shrinks is the footprint for the thousands of steps in between.',
+      'The shadow is held in the training dtype. For a LoRA that is `float32`, about twice the size of the bf16 file you ship — roughly 2.3 GB at rank 128 on a Flux-sized model.',
+      'The new Documents article "Where the VRAM goes" has the full budget: weights, gradients, optimizer state (`AdamW` 8 bytes/param vs `AdamW8bit` 2.03), EMA, activations, and the difference between the Low VRAM load flag and layer offloading.',
+    ],
+    date: '2026-11-19',
+    kind: 'fix',
+    area: 'training',
+    commits: ['a4af315b'],
+    where: [
+      { label: 'New Job → Training → EMA', href: '/jobs/new' },
+      { label: 'Docs → Where the VRAM goes', href: '/docs?a=vram' },
+    ],
+    configKeys: ['train.ema_config'],
+  },
+  {
     id: 'optimizer-state-mismatch',
     title: 'Switching optimizer on resume no longer crashes on the first step',
     summary:

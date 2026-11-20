@@ -5,12 +5,15 @@ import type { ChangelogCommit, ChangelogRange } from './types';
 export const CHANGELOG_BASE: ChangelogRange = {
   baseCommit: "4a7f28532ed6fe81d9f8c00718878bb3b8739015",
   baseVersion: "0.13.42",
-  headCommit: "e082f828c6082b40fe2f50a0d791f3b8dc0b730a",
+  headCommit: "fe869c1ddaaf8e76840eafb0f29a574fbf743af6",
   branch: "test",
   generatedAt: "2026-11-19",
 };
 
 export const CHANGELOG_COMMITS: ChangelogCommit[] = [
+  { hash: "fe869c1ddaaf8e76840eafb0f29a574fbf743af6", shortHash: "fe869c1d", date: "2026-11-19", type: "docs", scope: "ui", subject: "explain where VRAM goes and what the memory switches do" },
+  { hash: "a4af315ba2f74b43998c9ec857700aeb959f5ada", shortHash: "a4af315b", date: "2026-11-19", type: "fix", scope: "ema", subject: "release the saved parameter copy after restore" },
+  { hash: "78f2bb9e21f93f16fe40c64af4b48b9bc3ca27b8", shortHash: "78f2bb9e", date: "2026-11-19", type: "chore", scope: "changelog", subject: "note the optimizer-state resume fix" },
   { hash: "e082f828c6082b40fe2f50a0d791f3b8dc0b730a", shortHash: "e082f828", date: "2026-11-19", type: "fix", scope: "training", subject: "refuse optimizer state from a different optimizer" },
   { hash: "3f8e6f688df35fc6b10b193352465bfb821dfdca", shortHash: "3f8e6f68", date: "2026-11-18", type: "chore", scope: "changelog", subject: "regenerate the commit appendix" },
   { hash: "0c5157a5dcc2a85342b1a258fefd1021465fbde1", shortHash: "0c5157a5", date: "2026-11-18", type: "chore", scope: "changelog", subject: "note the sampling-report accumulation fix" },
