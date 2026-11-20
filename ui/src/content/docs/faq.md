@@ -13,6 +13,12 @@ Short answers to the questions that come up most. This page grows as new ones ar
 
 24 GB minimum is required.
 
+## Training
+
+### Which optimizer should I use?
+
+Start with **AdamW8bit**. It is the default, uses about a quarter of AdamW's optimizer state, and the quality difference on LoRA is generally negligible. Use **Adafactor** for full fine-tunes, **Prodigy** when you do not want to tune a learning rate, and **Automagic v3/v4** for long runs where layers want different rates. The full comparison — including what each option does to the Learning Rate field and the values that only exist in the config file — is in [Choosing an optimizer](/docs?a=optimizers).
+
 ## Datasets
 
 ### Can I add a large texture or seed set to a character LoRA?

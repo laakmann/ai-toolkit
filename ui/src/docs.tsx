@@ -378,16 +378,20 @@ const docs: { [key: string]: ConfigDoc } = {
     title: 'Optimizer',
     description: (
       <>
-        Adam-family optimizers keep two moment buffers per trainable parameter. <code>adamw</code> stores them in fp32
-        — 8 bytes per parameter — while <code>adamw8bit</code> stores them in 8 bits, about 2 bytes per parameter.
-        That is roughly four times less optimizer state for a quality trade that is generally negligible on LoRA.
+        <code>adamw8bit</code> is the default: AdamW's two moment buffers stored in 8 bits, about 2 bytes per
+        trainable parameter instead of 8, with a quality difference that is generally negligible on LoRA.
         <br />
         <br />
-        Prefer <code>adamw8bit</code> when optimizer state is what keeps a run from fitting. Prefer{' '}
-        <code>adamw</code> when you have the headroom, want the reference implementation, or are not training on CUDA.
+        <code>adamw</code> is the reference implementation when you have the VRAM. <code>adafactor</code> is the usual
+        choice for full fine-tunes. Prodigy and Prodigy8Bit estimate their own step size, so leave Learning Rate at 1.
+        Automagic v3 and v4 adapt a shared learning rate during the run and keep very little state.
+        <br />
+        <br />
+        The full comparison, including learning-rate rules and the values that only exist in the config file, is in
+        the optimizer guide.
       </>
     ),
-    href: '/docs?a=vram',
+    href: '/docs?a=optimizers',
   },
   'train.ema_config': {
     title: 'EMA (Exponential Moving Average)',

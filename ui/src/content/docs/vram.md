@@ -72,7 +72,8 @@ fast or faster per step, since bnb's kernel quantizes and dequantizes both momen
 but the optimizer is a small slice of LoRA step time either way. The real reasons to prefer
 unquantized are portability and simplicity: plain, version-stable state, and it works on
 MPS/CPU where bitsandbytes' kernels do not. Use 8-bit when the state is what is keeping you
-from fitting; use fp32 AdamW when you have the headroom and want the least machinery.
+from fitting; use fp32 AdamW when you have the headroom and want the least machinery. The other
+optimizer families and their tradeoffs are in [Choosing an optimizer](/docs?a=optimizers).
 
 ## A worked example: rank-128 LoRA on a 12B transformer
 
