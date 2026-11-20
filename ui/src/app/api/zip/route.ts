@@ -123,6 +123,14 @@ export async function POST(request: NextRequest) {
     // delete current one if it exists (force:true => no error if missing)
     await fsp.rm(outputPath, { force: true });
 
+    // collectFiles skips hidden entries, which keeps `.rounds` (round
+    // manifests), `.thumbs`, and `.tmp` out of the download. archive.directory
+    // would have included them.
+    const files = await collectFiles(folderPath, false);
+    if (files.length === 0) {
+      return new NextResponse('Folder is empty', { status: 404 });
+    }
+
     // Create write stream & archive
     await new Promise<void>((resolve, reject) => {
       const output = fs.createWriteStream(outputPath);
@@ -134,9 +142,11 @@ export async function POST(request: NextRequest) {
 
       archive.pipe(output);
 
-      // Add the directory contents (place them under the folder's base name in the zip)
+      // Place the files under the folder's base name in the zip
       const rootName = path.basename(folderPath);
-      archive.directory(folderPath, rootName);
+      for (const file of files) {
+        archive.file(file, { name: path.join(rootName, path.relative(folderPath, file)) });
+      }
 
       archive.finalize().catch(reject);
     });

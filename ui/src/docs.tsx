@@ -257,6 +257,7 @@ const docs: { [key: string]: ConfigDoc } = {
         changed sample prompts and want to see the new prompts right away.
       </>
     ),
+    href: '/docs?a=sample-prompts',
   },
   'model.low_vram': {
     title: 'Low VRAM',

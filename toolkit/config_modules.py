@@ -50,6 +50,8 @@ class SampleItem:
         sample_config: 'SampleConfig',
         **kwargs
     ):
+        # stable slot identity written by the UI; older configs do not have one
+        self.id: Optional[str] = kwargs.get('id', None)
         # prompt should always be in the kwargs
         self.prompt = kwargs.get('prompt', None)
         self.width: int = kwargs.get('width', sample_config.width)

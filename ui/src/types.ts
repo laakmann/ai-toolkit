@@ -329,6 +329,8 @@ export interface ModelConfig {
 }
 
 export interface SampleItem {
+  // stable slot identity; assigned by the UI and never regenerated
+  id?: string;
   prompt: string;
   width?: number;
   height?: number;
@@ -336,6 +338,7 @@ export interface SampleItem {
   seed?: number;
   guidance_scale?: number;
   sample_steps?: number;
+  sigmas?: number[] | null;
   fps?: number;
   num_frames?: number;
   duration?: number;
@@ -355,6 +358,9 @@ export interface SampleConfig {
   height: number;
   prompts?: string[];
   samples: SampleItem[];
+  // one-time positional map written when a job with existing sample files
+  // first gains sample IDs; old images resolve through it
+  legacy_order?: string[];
   neg: string;
   seed: number;
   walk_seed: boolean;

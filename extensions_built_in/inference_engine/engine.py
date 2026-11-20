@@ -579,6 +579,11 @@ class Engine:
                     sample[key] = self._resolve_asset(sample[key])
             if entry["needs_control_image"] and not sample.get("ctrl_img"):
                 raise ValueError(f"{arch} requires a control image (ctrl_img)")
+            # A caller may ask for the sampler the training job uses. It is a
+            # generate_images() argument, not part of GenerateImageConfig.
+            requested_sampler = sample.pop("sampler", None)
+            if not isinstance(requested_sampler, str) or not requested_sampler.strip():
+                requested_sampler = None
             output_ext = sample.pop("output_ext", None) or OUTPUT_EXT[entry["modality"]]
             if entry["modality"] == "video" and sample.get("num_frames", 1) > 1 and output_ext == "mp4":
                 # BaseModel's video saver writes animated webp; archs with their
@@ -634,11 +639,25 @@ class Engine:
             if hasattr(holder, "add_status_update_hook"):
                 holder._status_update_hooks.append(status_hook)
             gen_kwargs = {"sampler": "ddpm"} if self.holder_is_legacy else {}
+            if requested_sampler:
+                # legacy holders keep ddpm unless the caller asked for another
+                gen_kwargs = {"sampler": requested_sampler}
             self.status_cb(f"Generating with {arch}")
             before = set(_list_outputs(out_dir))
             t_gen = time.perf_counter()
             try:
-                holder.generate_images([gen], **gen_kwargs)
+                try:
+                    holder.generate_images([gen], **gen_kwargs)
+                except ValueError as e:
+                    # an arch may not map the training sampler; its own default
+                    # is still a useful preview, so retry once rather than fail
+                    if not requested_sampler or "sampler" not in str(e).lower():
+                        raise
+                    job.emit(
+                        "status",
+                        message=f"Sampler '{requested_sampler}' is not supported by {arch}; using the model default",
+                    )
+                    holder.generate_images([gen])
             finally:
                 gen_seconds = time.perf_counter() - t_gen
                 holder.sample_step_hook = None

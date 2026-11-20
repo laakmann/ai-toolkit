@@ -102,7 +102,7 @@ async function listLogs(jobFolder: string): Promise<LogSource[]> {
   return sources;
 }
 
-function configSaveRoots(jobFolder: string, jobName: string, jobConfig: unknown): string[] {
+export function configSaveRoots(jobFolder: string, jobName: string, jobConfig: unknown): string[] {
   const roots = new Set<string>([path.resolve(jobFolder)]);
   const job = jobConfig && typeof jobConfig === 'object' ? (jobConfig as Record<string, any>) : null;
   const processConfig = job?.config?.process?.[0];

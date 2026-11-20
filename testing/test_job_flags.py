@@ -9,6 +9,7 @@ of a step. These tests cover the read path, the missing-column repair for old
 databases, and the forced-sample branch itself.
 """
 import os
+import json
 import sqlite3
 import sys
 import tempfile
@@ -19,6 +20,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from extensions_built_in.sd_trainer.DiffusionTrainer import DiffusionTrainer
 from extensions_built_in.sd_trainer.UITrainer import UITrainer
 from jobs.BaseJob import normalize_ui_process_type
+from toolkit.config_modules import SampleConfig
 
 import asyncio
 import concurrent.futures
@@ -300,11 +302,114 @@ def test_end_step_hook_calls_flag_hooks():
     calls = []
     trainer.update_step = lambda: calls.append('step')
     trainer.maybe_stop = lambda: calls.append('stop')
+    trainer.maybe_reload_sample_config = lambda: calls.append('reload')
     trainer.maybe_save = lambda: calls.append('save')
     trainer.maybe_sample = lambda: calls.append('sample')
     DiffusionTrainer.end_step_hook(trainer)
-    assert calls == ['step', 'stop', 'save', 'sample'], calls
+    assert calls == ['step', 'stop', 'reload', 'save', 'sample'], calls
     print('  PASS test_end_step_hook_calls_flag_hooks')
+
+
+def make_reload_db(job_config):
+    """A Job table with just the column the prompt reload reads."""
+    tmp = tempfile.NamedTemporaryFile(suffix='.db', delete=False)
+    tmp.close()
+    conn = sqlite3.connect(tmp.name)
+    conn.execute('CREATE TABLE Job (id TEXT PRIMARY KEY, job_config TEXT)')
+    conn.execute(
+        'INSERT INTO Job (id, job_config) VALUES (?, ?)',
+        (JOB_ID, None if job_config is None else json.dumps(job_config)),
+    )
+    conn.commit()
+    conn.close()
+    return tmp.name
+
+
+def make_reload_trainer(db_path, save_root, prompts=('old',)):
+    trainer = object.__new__(DiffusionTrainer)
+    trainer.is_ui_trainer = True
+    trainer.job_id = JOB_ID
+    trainer.sqlite_db_path = db_path
+    trainer.save_root = save_root
+    trainer.sample_config = SampleConfig(samples=[{'prompt': p} for p in prompts])
+    trainer.has_first_sample_requested = False
+    trainer.first_sample_config = trainer.sample_config
+    trainer._missing_db_columns = set()
+    trainer.sd = SimpleNamespace(sample_prompts_cache=None)
+    return trainer
+
+
+def write_reload_flag(save_root):
+    flag_path = os.path.join(save_root, '.sample_config_reload')
+    with open(flag_path, 'w') as f:
+        f.write('requested')
+    return flag_path
+
+
+def test_reload_flag_applies_new_sample_config():
+    config = {
+        'config': {
+            'process': [
+                {
+                    'sample': {
+                        'sampler': 'flowmatch',
+                        'samples': [
+                            {'id': 'smp_aaaaaaaa', 'prompt': 'new prompt'},
+                            {'id': 'smp_bbbbbbbb', 'prompt': 'second prompt'},
+                        ],
+                    }
+                }
+            ]
+        }
+    }
+    db_path = make_reload_db(config)
+    save_root = tempfile.mkdtemp()
+    flag_path = write_reload_flag(save_root)
+    trainer = make_reload_trainer(db_path, save_root)
+
+    trainer.maybe_reload_sample_config()
+
+    assert trainer.sample_config.prompts == ['new prompt', 'second prompt']
+    assert trainer.sample_config.samples[0].id == 'smp_aaaaaaaa'
+    assert trainer.first_sample_config is trainer.sample_config
+    assert not os.path.exists(flag_path), 'flag should be cleared after a successful reload'
+    os.unlink(db_path)
+    print('  PASS test_reload_flag_applies_new_sample_config')
+
+
+def test_reload_flag_survives_a_failed_read():
+    # no job_config column: the read raises, so the request must not be consumed
+    tmp = tempfile.NamedTemporaryFile(suffix='.db', delete=False)
+    tmp.close()
+    conn = sqlite3.connect(tmp.name)
+    conn.execute('CREATE TABLE Job (id TEXT PRIMARY KEY)')
+    conn.execute('INSERT INTO Job (id) VALUES (?)', (JOB_ID,))
+    conn.commit()
+    conn.close()
+
+    save_root = tempfile.mkdtemp()
+    flag_path = write_reload_flag(save_root)
+    trainer = make_reload_trainer(tmp.name, save_root)
+
+    trainer.maybe_reload_sample_config()
+
+    assert trainer.sample_config.prompts == ['old']
+    assert os.path.exists(flag_path), 'a failed reload must keep the flag for a retry'
+    os.unlink(tmp.name)
+    print('  PASS test_reload_flag_survives_a_failed_read')
+
+
+def test_reload_flag_ignored_without_ui_job():
+    save_root = tempfile.mkdtemp()
+    flag_path = write_reload_flag(save_root)
+    trainer = object.__new__(DiffusionTrainer)
+    trainer.is_ui_trainer = False
+    trainer.save_root = save_root
+
+    trainer.maybe_reload_sample_config()
+
+    assert os.path.exists(flag_path), 'a CLI run must not consume the UI flag'
+    print('  PASS test_reload_flag_ignored_without_ui_job')
 
 
 def test_ui_legacy_process_types_are_normalized():
@@ -343,6 +448,9 @@ def main():
         test_terminal_status_write_survives_stop_flag,
         test_running_status_write_survives_a_missing_stop_column,
         test_end_step_hook_calls_flag_hooks,
+        test_reload_flag_applies_new_sample_config,
+        test_reload_flag_survives_a_failed_read,
+        test_reload_flag_ignored_without_ui_job,
         test_ui_legacy_process_types_are_normalized,
         test_cli_process_types_are_left_alone,
         test_legacy_ui_trainer_inherits_flag_support,

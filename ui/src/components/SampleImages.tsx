@@ -3,16 +3,22 @@ import { Virtuoso, VirtuosoHandle } from 'react-virtuoso';
 import useSampleImages from '@/hooks/useSampleImages';
 import SampleImageCard from './SampleImageCard';
 import { Job } from '@prisma/client';
-import { JobConfig } from '@/types';
+import { JobConfig, SampleItem } from '@/types';
 import { LuImageOff, LuLoader, LuBan } from 'react-icons/lu';
 import { Button, Dialog, DialogBackdrop, DialogPanel, DialogTitle } from '@headlessui/react';
-import { FaDownload } from 'react-icons/fa';
+import { FaDownload, FaEdit } from 'react-icons/fa';
 import { apiClient } from '@/utils/api';
 import { encodeFilePathForUrl } from '@/utils/basic';
 import classNames from 'classnames';
 import { FaCaretDown, FaCaretUp } from 'react-icons/fa';
 import SampleImageViewer from './SampleImageViewer';
+import SamplePromptEditor from './SamplePromptEditor';
 import { openConfirm } from './ConfirmModal';
+import {
+  buildSampleColumns,
+  type SampleColumn,
+  type SampleRound,
+} from '@/utils/sampleRounds';
 
 interface SampleImagesMenuProps {
   job?: Job | null;
@@ -20,6 +26,7 @@ interface SampleImagesMenuProps {
 
 export const SampleImagesMenu = ({ job }: SampleImagesMenuProps) => {
   const [isZipping, setIsZipping] = useState(false);
+  const [editorOpen, setEditorOpen] = useState(false);
 
   const downloadZip = async () => {
     if (isZipping) return;
@@ -49,22 +56,39 @@ export const SampleImagesMenu = ({ job }: SampleImagesMenuProps) => {
     }
   };
   return (
-    <Button
-      onClick={downloadZip}
-      className={classNames(
-        `flex-1 sm:flex-initial justify-center px-2 sm:px-4 py-1 h-8 hover:bg-gray-200 dark:hover:bg-gray-700 flex items-center`,
-        {
-          'opacity-50 cursor-not-allowed': isZipping,
-        },
+    <>
+      <Button
+        onClick={() => setEditorOpen(true)}
+        disabled={!job}
+        className={classNames(
+          'flex-1 sm:flex-initial justify-center px-2 sm:px-4 py-1 h-8 hover:bg-gray-200 dark:hover:bg-gray-700 flex items-center',
+          { 'opacity-50 cursor-not-allowed': !job },
+        )}
+        title="Edit sample prompts"
+      >
+        <FaEdit className="inline-block sm:mr-2" />
+        <span className="hidden sm:inline">Edit Prompts</span>
+      </Button>
+      <Button
+        onClick={downloadZip}
+        className={classNames(
+          `flex-1 sm:flex-initial justify-center px-2 sm:px-4 py-1 h-8 hover:bg-gray-200 dark:hover:bg-gray-700 flex items-center`,
+          {
+            'opacity-50 cursor-not-allowed': isZipping,
+          },
+        )}
+      >
+        {isZipping ? (
+          <LuLoader className="animate-spin inline-block sm:mr-2" />
+        ) : (
+          <FaDownload className="inline-block sm:mr-2" />
+        )}
+        <span className="hidden sm:inline">{isZipping ? 'Preparing' : 'Download'}</span>
+      </Button>
+      {job && (
+        <SamplePromptEditor job={job} open={editorOpen} onClose={() => setEditorOpen(false)} />
       )}
-    >
-      {isZipping ? (
-        <LuLoader className="animate-spin inline-block sm:mr-2" />
-      ) : (
-        <FaDownload className="inline-block sm:mr-2" />
-      )}
-      <span className="hidden sm:inline">{isZipping ? 'Preparing' : 'Download'}</span>
-    </Button>
+    </>
   );
 };
 
@@ -73,7 +97,7 @@ interface SampleImagesProps {
 }
 
 export default function SampleImages({ job }: SampleImagesProps) {
-  const { sampleImages, status, refreshSampleImages } = useSampleImages(job.id, 5000);
+  const { sampleImages, rounds, status, refreshSampleImages } = useSampleImages(job.id, 5000);
   const [selectedSamplePath, setSelectedSamplePath] = useState<string | null>(null);
   // multi-select for bulk delete: shift-click ranges from the anchor, ctrl/cmd-click toggles
   const [selectedSet, setSelectedSet] = useState<Set<string>>(() => new Set());
@@ -84,25 +108,66 @@ export default function SampleImages({ job }: SampleImagesProps) {
   const [scrollParent, setScrollParent] = useState<HTMLDivElement | null>(null);
   const scrollParentCallback = useCallback((el: HTMLDivElement | null) => setScrollParent(el), []);
   const virtuosoRef = useRef<VirtuosoHandle>(null);
+
+  const sampleConfig = useMemo(() => {
+    if (job?.job_config) {
+      const jobConfig = JSON.parse(job.job_config) as JobConfig;
+      return jobConfig.config.process[0].sample;
+    }
+    return null;
+  }, [job]);
+
   const numSamples = useMemo(() => {
     if (job?.job_config) {
       const jobConfig = JSON.parse(job.job_config) as JobConfig;
       const sampleConfig = jobConfig.config.process[0].sample;
       const numPrompts = sampleConfig.prompts ? sampleConfig.prompts.length : 0;
-      const numSamples = sampleConfig.samples.length;
+      const numSamples = sampleConfig.samples?.length ?? 0;
       return Math.max(numPrompts, numSamples, 1);
     }
     return 10;
   }, [job]);
 
-  // Group samples into rows of `numSamples` for the virtualized list — one row per sample iteration.
-  const rows = useMemo(() => {
+  // Legacy configs can still carry `prompts` strings only; treat them as
+  // position-only slots so the grid keeps labelling old images.
+  const currentSamples = useMemo<SampleItem[] | null>(() => {
+    if (!sampleConfig) return null;
+    if (Array.isArray(sampleConfig.samples)) return sampleConfig.samples;
+    if (Array.isArray(sampleConfig.prompts)) return sampleConfig.prompts.map(prompt => ({ prompt }));
+    return null;
+  }, [sampleConfig]);
+
+  // Columns come from the current prompts plus any historical slot that no
+  // longer exists in the config. Rounds fill those columns by slot ID, so an
+  // edited prompt keeps its column and a deleted one leaves a blank.
+  const columns = useMemo<SampleColumn[]>(
+    () => (rounds.length > 0 ? buildSampleColumns(rounds, currentSamples) : []),
+    [rounds, currentSamples],
+  );
+  const useRounds = rounds.length > 0 && columns.length > 0;
+
+  const roundRows = useMemo(() => {
+    if (!useRounds) return [];
+    return rounds.map(round => {
+      const pathByKey = new Map(round.slots.map(slot => [slot.key, slot.path]));
+      return {
+        key: round.id,
+        cells: columns.map(column => ({ key: column.key, path: pathByKey.get(column.key) ?? null })),
+      };
+    });
+  }, [rounds, columns, useRounds]);
+
+  // Fallback for an older API (no `rounds`) or a folder whose filenames do not
+  // parse: chunk the flat list into rows of `numSamples`, as before.
+  const legacyRows = useMemo(() => {
+    if (useRounds) return [];
     const out: string[][] = [];
     for (let i = 0; i < sampleImages.length; i += numSamples) {
       out.push(sampleImages.slice(i, i + numSamples));
     }
     return out;
-  }, [sampleImages, numSamples]);
+  }, [sampleImages, numSamples, useRounds]);
+  const rowCount = useRounds ? roundRows.length : legacyRows.length;
 
   const handleCardClick = useCallback(
     (sample: string, e: React.MouseEvent) => {
@@ -256,8 +321,14 @@ export default function SampleImages({ job }: SampleImagesProps) {
     );
   }, [status, sampleImages.length]);
 
-  const visibleColumns = useMemo(() => Math.max(numSamples, 3), [numSamples]);
-  const useHorizontalSampleScroll = useMemo(() => numSamples > 8, [numSamples]);
+  const visibleColumns = useMemo(
+    () => Math.max(useRounds ? columns.length : numSamples, 3),
+    [useRounds, columns.length, numSamples],
+  );
+  const useHorizontalSampleScroll = useMemo(
+    () => (useRounds ? columns.length : numSamples) > 8,
+    [useRounds, columns.length, numSamples],
+  );
   const gridTemplateColumns = useMemo(
     () =>
       useHorizontalSampleScroll
@@ -266,29 +337,57 @@ export default function SampleImages({ job }: SampleImagesProps) {
     [visibleColumns, useHorizontalSampleScroll],
   );
 
-  const sampleConfig = useMemo(() => {
-    if (job?.job_config) {
-      const jobConfig = JSON.parse(job.job_config) as JobConfig;
-      return jobConfig.config.process[0].sample;
-    }
-    return null;
-  }, [job]);
-
   return (
     <div ref={scrollParentCallback} className="absolute top-[80px] left-0 right-0 bottom-0 overflow-y-auto">
       <div className="pb-4">
         {PageInfoContent}
-        {sampleImages && rows.length > 0 && scrollParent && (
+        {sampleImages && rowCount > 0 && scrollParent && (
           <Virtuoso
             ref={virtuosoRef}
             customScrollParent={scrollParent}
-            totalCount={rows.length}
-            initialTopMostItemIndex={rows.length - 1}
+            totalCount={rowCount}
+            initialTopMostItemIndex={rowCount - 1}
             followOutput="auto"
             increaseViewportBy={400}
-            computeItemKey={index => rows[index]?.[0] ?? index}
+            computeItemKey={index =>
+              useRounds ? roundRows[index]?.key ?? index : legacyRows[index]?.[0] ?? index
+            }
             itemContent={index => {
-              const row = rows[index];
+              if (useRounds) {
+                const row = roundRows[index];
+                if (!row) return null;
+                return (
+                  <div className={classNames('pb-1', { 'overflow-x-auto': useHorizontalSampleScroll })}>
+                    <div className="grid gap-1" style={{ gridTemplateColumns }}>
+                      {row.cells.map(cell =>
+                        cell.path ? (
+                          <SampleImageCard
+                            key={cell.path}
+                            imageUrl={cell.path}
+                            numSamples={numSamples}
+                            sampleImages={sampleImages}
+                            alt="Sample Image"
+                            onClick={e => handleCardClick(cell.path!, e)}
+                            selected={selectedSet.has(cell.path) || selectedSamplePath === cell.path}
+                            observerRoot={scrollParent}
+                          />
+                        ) : (
+                          // this round predates the slot (or skipped it): keep the
+                          // column so the row still lines up with the others
+                          <div
+                            key={`blank-${row.key}-${cell.key}`}
+                            className="relative w-full rounded-lg border border-dashed border-gray-800/70 bg-gray-900/20"
+                            style={{ paddingBottom: '100%' }}
+                            title="No image for this prompt in this round"
+                          />
+                        ),
+                      )}
+                    </div>
+                  </div>
+                );
+              }
+
+              const row = legacyRows[index];
               if (!row) return null;
 
               const padsNeeded = row.length < visibleColumns ? visibleColumns - row.length : 0;
@@ -346,6 +445,8 @@ export default function SampleImages({ job }: SampleImagesProps) {
         sampleImages={sampleImages}
         onChange={setPath => setSelectedSamplePath(setPath)}
         sampleConfig={sampleConfig}
+        rounds={useRounds ? rounds : undefined}
+        columns={useRounds ? columns : undefined}
         refreshSampleImages={refreshSampleImages}
       />
       <div

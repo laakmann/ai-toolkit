@@ -1,4 +1,5 @@
 from collections import OrderedDict
+import json
 import os
 import sqlite3
 import asyncio
@@ -9,6 +10,7 @@ import threading
 import time
 import signal
 from toolkit.basic import flush
+from toolkit.config_modules import SampleConfig
 from toolkit.print import print_acc
 
 AITK_Status = Literal["running", "stopped", "error", "completed"]
@@ -310,6 +312,66 @@ class DiffusionTrainer(SDTrainer):
                 if self.progress_bar is not None:
                     self.progress_bar.unpause()
 
+    def _sample_reload_flag_path(self) -> str:
+        # save_root is <trainingFolder>/<job.name>, matching the folder the UI writes to
+        return os.path.join(self.save_root, '.sample_config_reload')
+
+    def maybe_reload_sample_config(self):
+        """Apply prompt edits saved by the UI to the running trainer.
+
+        The UI cannot add a database column just to ask for a reload, so it drops
+        a hidden flag file in the job folder instead. The flag is cleared only
+        after the new config is in memory: a failed read leaves it in place for
+        the next step rather than silently dropping the user's edit.
+        """
+        if not self.is_ui_trainer:
+            return
+        flag_path = self._sample_reload_flag_path()
+        if not os.path.exists(flag_path):
+            return
+
+        try:
+            def _read_job_config():
+                with self._db_connect() as conn:
+                    cursor = conn.cursor()
+                    cursor.execute(
+                        "SELECT job_config FROM Job WHERE id = ?", (self.job_id,))
+                    row = cursor.fetchone()
+                    return None if row is None else row[0]
+
+            raw_config = self._retry_db_operation(_read_job_config)
+            if not raw_config:
+                print_acc(
+                    "[AITK] Sample reload requested, but the job config could not "
+                    "be read; will retry next step."
+                )
+                return
+
+            job_config = json.loads(raw_config)
+            processes = (job_config.get("config") or {}).get("process") or []
+            if not processes or "sample" not in processes[0]:
+                raise ValueError("job config has no process[0].sample block")
+
+            new_sample_config = SampleConfig(**processes[0]["sample"])
+            self.sample_config = new_sample_config
+            if not getattr(self, "has_first_sample_requested", False):
+                # they were the same object before the reload; keep them in sync
+                self.first_sample_config = new_sample_config
+
+            if getattr(self.sd, "sample_prompts_cache", None) is not None:
+                self.cache_sample_prompts()
+
+            os.remove(flag_path)
+            print_acc(
+                f"[AITK] Sample prompts reloaded from the UI "
+                f"({len(new_sample_config.prompts)} prompt(s)); "
+                f"applies from the next sampling round."
+            )
+        except Exception as e:
+            print_acc(
+                f"[AITK] Failed to reload sample prompts ({e}); will retry next step."
+            )
+
     async def _update_key(self, key, value):
         if not self.accelerator.is_main_process:
             return
@@ -467,6 +529,9 @@ class DiffusionTrainer(SDTrainer):
         if self.is_ui_trainer:
             self.update_step()
             self.maybe_stop()
+            # before save/sample so a sample scheduled for this step's hook
+            # already sees the edited prompts
+            self.maybe_reload_sample_config()
             self.maybe_save()
             self.maybe_sample()
 

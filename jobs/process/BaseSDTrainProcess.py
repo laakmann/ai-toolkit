@@ -9,6 +9,7 @@ from collections import OrderedDict
 from datetime import datetime, timezone
 import os
 import re
+import time
 import traceback
 from typing import Union, List, Optional
 
@@ -506,6 +507,9 @@ class BaseSDTrainProcess(BaseTrainProcess):
         flush()
         sample_folder = os.path.join(self.save_root, 'samples')
         gen_img_config_list = []
+        # one entry per configured sample, paired by position with the generated
+        # config list so the manifest can name the prompt each file used
+        manifest_items = []
 
         sample_config = self.first_sample_config if is_first else self.sample_config
         start_seed = sample_config.seed
@@ -557,6 +561,12 @@ class BaseSDTrainProcess(BaseTrainProcess):
             if sample_item.seed is not None:
                 current_seed = sample_item.seed
 
+            manifest_items.append({
+                'index': i,
+                'id': getattr(sample_item, 'id', None),
+                'prompt': sample_item.prompt,
+            })
+
             gen_img_config_list.append(GenerateImageConfig(
                 prompt=prompt,  # it will autoparse the prompt
                 width=sample_item.width,
@@ -597,8 +607,12 @@ class BaseSDTrainProcess(BaseTrainProcess):
         if self.adapter is not None and isinstance(self.adapter, CustomAdapter):
             self.adapter.is_sampling = True
         
-        # send to be generated
-        self.sd.generate_images(gen_img_config_list, sampler=sample_config.sampler)
+        # send to be generated. The manifest is written in a finally block so a
+        # round that fails part-way still records the files it did produce.
+        try:
+            self.sd.generate_images(gen_img_config_list, sampler=sample_config.sampler)
+        finally:
+            self._write_sample_round_manifest(step, gen_img_config_list, manifest_items)
 
         
         if self.adapter is not None and isinstance(self.adapter, CustomAdapter):
@@ -607,6 +621,137 @@ class BaseSDTrainProcess(BaseTrainProcess):
         if self.ema is not None:
             self.ema.train()
         print_acc("") # add a line break
+
+    def _write_sample_round_manifest(self, step, gen_img_config_list, manifest_items):
+        """Record the prompt and settings behind every file in this sample round.
+
+        The manifest is the authoritative source for historical prompt labels:
+        filenames only carry a positional index, so after a prompt is edited the
+        config no longer says what an old image was made with. Files live in
+        ``samples/.rounds/``; the leading dot keeps the sample-folder walkers,
+        ZIP download, and thumbnailer away from them.
+
+        Best-effort: never fail a training run because the manifest could not be
+        written.
+        """
+        try:
+            if not gen_img_config_list:
+                return
+            sample_folder = os.path.join(self.save_root, 'samples')
+            try:
+                folder_files = os.listdir(sample_folder)
+            except FileNotFoundError:
+                return
+
+            samples = []
+            for position, gen_config in enumerate(gen_img_config_list):
+                item = manifest_items[position] if position < len(manifest_items) else {}
+                # save_image() refreshes gen_time per image, so this stem is the
+                # one that was actually written, including alpha-promoted png.
+                stem = gen_config._get_path_no_ext(position)
+                matches = sorted(
+                    name for name in folder_files
+                    if name.startswith(stem + '.') and not name.endswith('.thumb')
+                )
+                # a .txt next to media is the prompt sidecar, not the sample
+                media = [name for name in matches if not name.lower().endswith('.txt')]
+                file_name = (media or matches or [None])[0]
+                samples.append({
+                    'file': file_name,
+                    'index': item.get('index', position),
+                    'id': item.get('id'),
+                    'prompt': item.get('prompt'),
+                    'rendered_prompt': gen_config.prompt,
+                    'seed': gen_config.seed,
+                    'width': gen_config.width,
+                    'height': gen_config.height,
+                    'negative_prompt': gen_config.negative_prompt,
+                    'guidance_scale': gen_config.guidance_scale,
+                    'num_inference_steps': gen_config.num_inference_steps,
+                    'sigmas': gen_config.sigmas,
+                    'network_multiplier': gen_config.network_multiplier,
+                    'num_frames': gen_config.num_frames,
+                    'fps': gen_config.fps,
+                    'duration': gen_config.duration,
+                    'ctrl_img': gen_config.ctrl_img,
+                    'ctrl_img_1': gen_config.ctrl_img_1,
+                    'ctrl_img_2': gen_config.ctrl_img_2,
+                    'ctrl_img_3': gen_config.ctrl_img_3,
+                })
+
+            # a round that produced nothing (crash before the first save) has no
+            # useful slot data and would only add noise to the history
+            if not any(entry.get('file') for entry in samples):
+                return
+
+            round_base = f"{int(time.time() * 1000)}_{int(step) if step is not None else 0}"
+            rounds_dir = os.path.join(sample_folder, '.rounds')
+            os.makedirs(rounds_dir, exist_ok=True)
+            path = os.path.join(rounds_dir, f"{round_base}.json")
+            suffix = 1
+            while os.path.exists(path):
+                path = os.path.join(rounds_dir, f"{round_base}_{suffix}.json")
+                suffix += 1
+            round_id = os.path.splitext(os.path.basename(path))[0]
+
+            payload = {
+                'version': 1,
+                'round_id': round_id,
+                'job_name': self.job.name,
+                'step': step,
+                'created_at': datetime.now(timezone.utc).isoformat(),
+                'samples': samples,
+            }
+            # atomic: a reader must never see a half-written manifest
+            tmp_path = path + '.tmp'
+            with open(tmp_path, 'w', encoding='utf-8') as f:
+                json.dump(payload, f, indent=2, default=str)
+            os.replace(tmp_path, path)
+        except Exception as e:
+            print_acc(f"[AITK] failed to write sample round manifest: {e}")
+
+    def _read_final_sample_prompts(self, samples_dir):
+        """Map final-step sample filenames to the prompt each was made with.
+
+        The round manifest names the prompt per file, so a prompt reordered
+        after the last sample round no longer relabels the README widgets.
+        Best-effort: a missing or old-format manifest leaves the caller's
+        positional fallback in place.
+        """
+        rounds_dir = os.path.join(samples_dir, '.rounds')
+        if not os.path.isdir(rounds_dir):
+            return {}
+        try:
+            names = os.listdir(rounds_dir)
+        except OSError:
+            return {}
+
+        latest = None
+        for name in names:
+            if not name.endswith('.json'):
+                continue
+            try:
+                with open(os.path.join(rounds_dir, name), encoding='utf-8') as f:
+                    payload = json.load(f)
+            except Exception:
+                continue
+            if not isinstance(payload, dict) or payload.get('step') != self.train_config.steps:
+                continue
+            key = (payload.get('created_at') or '', name)
+            if latest is None or key > latest[0]:
+                latest = (key, payload)
+
+        if latest is None:
+            return {}
+        prompts = {}
+        for entry in latest[1].get('samples') or []:
+            if not isinstance(entry, dict):
+                continue
+            file_name = entry.get('file')
+            prompt = entry.get('prompt')
+            if isinstance(file_name, str) and isinstance(prompt, str):
+                prompts[os.path.basename(file_name)] = prompt
+        return prompts
 
     def update_training_metadata(self):
         o_dict = OrderedDict({
@@ -3290,19 +3435,25 @@ class BaseSDTrainProcess(BaseTrainProcess):
             # Sort by numeric index
             sample_image_paths.sort(key=lambda x: x[0])
 
-            # Create widgets matching prompt with the index 
-            for i, prompt in enumerate(self.sample_config.prompts):
-                if i < len(sample_image_paths):
-                    # Associate prompts with sample image paths based on the extracted index
-                    _, image_path = sample_image_paths[i]
-                    widgets.append(
-                        {
-                            "text": prompt,
-                            "output": {
-                                "url": image_path
-                            },
-                        }
-                    )
+            # The filename index only identifies a prompt until prompts are
+            # reordered, so prefer the manifest written for the final round.
+            manifest_prompts = self._read_final_sample_prompts(samples_dir)
+
+            # Create widgets matching prompt with the index
+            for index, image_path in sample_image_paths:
+                prompt = manifest_prompts.get(os.path.basename(image_path))
+                if prompt is None and 0 <= index < len(self.sample_config.prompts):
+                    prompt = self.sample_config.prompts[index]
+                if prompt is None:
+                    continue
+                widgets.append(
+                    {
+                        "text": prompt,
+                        "output": {
+                            "url": image_path
+                        },
+                    }
+                )
         dtype = "torch.bfloat16" if self.model_config.is_flux else "torch.float16"
         # Construct the README content
         readme_content = f"""---

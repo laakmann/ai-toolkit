@@ -2,6 +2,11 @@ import { NextResponse } from 'next/server';
 import prisma from '@/server/prisma';
 import { isMac } from '@/helpers/basic';
 import { cached } from '@/server/apiCache';
+import { getTrainingFolder } from '@/server/settings';
+import path from 'path';
+import fs from 'fs';
+import { hasSampleMedia } from '@/utils/sampleRounds';
+import { ensureLegacyOrder, ensureSampleIds, repairDuplicateSampleIds } from '@/utils/sampleIds';
 
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
@@ -55,6 +60,42 @@ export async function GET(request: Request) {
   }
 }
 
+const hasSampleFiles = async (jobName: string): Promise<boolean> => {
+  if (!jobName) return false;
+  try {
+    const trainingFolder = await getTrainingFolder();
+    const names = await fs.promises.readdir(path.join(trainingFolder, jobName, 'samples'));
+    return hasSampleMedia(names);
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Give every sample prompt a stable identity before it is stored.
+ *
+ * Duplicates are repaired instead of rejected here: a bad config must not make
+ * a job unsaveable. The prompt-edit API is strict because it is the point where
+ * a new duplicate could actually be introduced.
+ */
+const normalizeSampleIdentity = async (jobName: string, jobConfig: any): Promise<void> => {
+  const sampleConfig = jobConfig?.config?.process?.[0]?.sample;
+  if (!sampleConfig || !Array.isArray(sampleConfig.samples)) return;
+
+  // `samples` wins over the legacy `prompts` array; keeping both would let an
+  // older client's migration overwrite the samples on the next load.
+  if (Array.isArray(sampleConfig.prompts) && sampleConfig.prompts.length > 0) {
+    if (sampleConfig.samples.length === 0) {
+      sampleConfig.samples = sampleConfig.prompts.map((prompt: string) => ({ prompt }));
+    }
+    delete sampleConfig.prompts;
+  }
+
+  ensureSampleIds(sampleConfig.samples);
+  repairDuplicateSampleIds(sampleConfig.samples);
+  ensureLegacyOrder(sampleConfig, await hasSampleFiles(jobName));
+};
+
 export async function POST(request: Request) {
   try {
     const body = await request.json();
@@ -73,6 +114,8 @@ export async function POST(request: Request) {
     if ('job_type' in body) {
       extra['job_type'] = body.job_type;
     }
+
+    await normalizeSampleIdentity(name, job_config);
 
     if (id) {
       // Update existing training

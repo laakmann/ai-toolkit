@@ -28,24 +28,24 @@ import {
   TextInput,
 } from '@/components/formInputs';
 import { apiClient } from '@/utils/api';
-import { startJob, stopJob } from '@/utils/jobs';
-import { startQueue } from '@/utils/queue';
+import { stopJob } from '@/utils/jobs';
 import useGPUInfo from '@/hooks/useGPUInfo';
 import usePollLoop from '@/hooks/usePollLoop';
-import { defaultInferenceJobConfig } from '@/helpers/inferenceJobConfig';
 import { encodeFilePathForUrl, objToTags, tagsToObj } from '@/utils/basic';
 import { latentToImage, payloadToFloat32, readEngineFrames, PreviewInfo } from '@/utils/engineStream';
+import {
+  authHeaders,
+  engineProxyUrl,
+  ensureInferenceEngine,
+  fetchEngineStatus,
+  postEngineGenerate,
+  type EngineStatus,
+} from '@/utils/inferenceEngine';
 import { isMac } from '@/helpers/basic';
 import { getGenerateDefaults, GenerateDefaults } from '@/app/jobs/new/options';
 import { useModelArchs } from '@/extensions/modelArchs';
 import GenerateFooter from '@/components/generate/GenerateFooter';
 import LoraBrowserModal, { LoraPick } from '@/components/generate/LoraBrowserModal';
-
-interface EngineStatus {
-  running: boolean;
-  engine: { jobId: string; jobName: string; gpuIds: string; status: string; ready: boolean } | null;
-  engines: { jobId: string; jobName: string; gpuIds: string; status: string; ready: boolean }[];
-}
 
 interface ResultItem {
   request_id: string;
@@ -88,11 +88,6 @@ const loadPersisted = (): PersistedState => {
   } catch {
     return {};
   }
-};
-
-const authHeaders = (): Record<string, string> => {
-  const token = typeof window !== 'undefined' ? localStorage.getItem('AI_TOOLKIT_AUTH') : null;
-  return token ? { Authorization: `Bearer ${token}` } : {};
 };
 
 function Card({
@@ -148,17 +143,11 @@ function GeneratePageInner() {
     return () => clearInterval(t);
   }, []);
   const engineJobId = preferredJob || engineStatus?.engine?.jobId || null;
-  const proxy = useCallback(
-    (path: string) =>
-      `/api/inference/${path}${engineJobId ? `${path.includes('?') ? '&' : '?'}job=${engineJobId}` : ''}`,
-    [engineJobId],
-  );
+  const proxy = useCallback((path: string) => engineProxyUrl(engineJobId, path), [engineJobId]);
 
   usePollLoop(
     () =>
-      apiClient
-        .get(`/api/inference/status${preferredJob ? `?job=${preferredJob}` : ''}`)
-        .then(res => res.data)
+      fetchEngineStatus(preferredJob)
         .then(async (data: EngineStatus) => {
           setEngineStatus(data);
           if (startingJobId) {
@@ -201,22 +190,8 @@ function GeneratePageInner() {
   const startEngine = async () => {
     setEngineBusy(true);
     try {
-      const gpu = isMac() ? 'mps' : gpuId;
-      const name = `inference_engine_gpu${gpu}`;
-      const existing = await apiClient
-        .get('/api/jobs', { params: { job_type: 'inference' } })
-        .then(r => r.data.jobs || []);
-      const match = existing.find((j: any) => j.name === name);
-      const res = await apiClient.post('/api/jobs', {
-        id: match ? match.id : null,
-        name,
-        gpu_ids: gpu,
-        job_config: { ...defaultInferenceJobConfig, config: { ...defaultInferenceJobConfig.config, name } },
-        job_type: 'inference',
-      });
-      await startJob(res.data.id);
-      await startQueue(gpu);
-      setStartingJobId(res.data.id);
+      const id = await ensureInferenceEngine(gpuId);
+      setStartingJobId(id);
     } catch (e: any) {
       alert(`Failed to start the engine: ${e?.response?.data?.error || e?.message || e}`);
     } finally {
@@ -576,7 +551,7 @@ function GeneratePageInner() {
   };
 
   const generate = async () => {
-    if (!ready || running) return;
+    if (!ready || running || !engineJobId) return;
     const abort = beginRun();
     setStatusLine('Submitting');
     previewSizeRef.current = sample.width && sample.height ? { width: sample.width, height: sample.height } : null;
@@ -586,13 +561,7 @@ function GeneratePageInner() {
       stream: { latents: 'raw', every_n_steps: 1, max_frames: 0 },
     };
     try {
-      const res = await fetch(proxy('generate'), {
-        method: 'POST',
-        headers: { ...authHeaders(), 'Content-Type': 'application/json' },
-        body: JSON.stringify(body),
-        signal: abort.signal,
-      });
-      if (!res.ok) throw new Error((await res.text()) || `HTTP ${res.status}`);
+      const res = await postEngineGenerate(engineJobId, body, abort.signal);
       // remembered so a reload can reattach to this run
       const id = res.headers.get('x-request-id');
       if (id) {

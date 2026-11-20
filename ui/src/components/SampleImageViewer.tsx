@@ -12,12 +12,16 @@ import { isVideo, isAudio, isText, encodeFilePathForUrl } from '@/utils/basic';
 import AudioPlayer from './AudioPlayer';
 import { TransformWrapper, TransformComponent } from 'react-zoom-pan-pinch';
 import BoundingBoxOverlay, { parseBoundingBoxes } from './BoundingBoxOverlay';
+import { type SampleColumn, type SampleRound } from '@/utils/sampleRounds';
 
 interface Props {
   imgPath: string | null; // current image path
   numSamples: number; // number of samples per row
   sampleImages: string[]; // all sample images
   sampleConfig: SampleConfig | null;
+  /** Round/slot descriptors; absent for an older API, which keeps positional nav. */
+  rounds?: SampleRound[];
+  columns?: SampleColumn[];
   onChange: (nextPath: string | null) => void; // parent setter
   refreshSampleImages?: () => void;
 }
@@ -27,6 +31,8 @@ export default function SampleImageViewer({
   numSamples,
   sampleImages,
   sampleConfig,
+  rounds,
+  columns,
   onChange,
   refreshSampleImages,
 }: Props) {
@@ -86,6 +92,52 @@ export default function SampleImageViewer({
     return ii;
   }, [imgPath]);
 
+  // The round/slot this image belongs to. Null means an older API or a
+  // filename that could not be grouped; navigation then stays positional.
+  const slotInfo = useMemo(() => {
+    if (!imgPath || !rounds?.length || !columns?.length) return null;
+    for (let roundIndex = rounds.length - 1; roundIndex >= 0; roundIndex--) {
+      const round = rounds[roundIndex];
+      const slot = round.slots.find(candidate => candidate.path === imgPath);
+      if (!slot) continue;
+      return {
+        roundIndex,
+        round,
+        slot,
+        columnIndex: columns.findIndex(column => column.key === slot.key),
+      };
+    }
+    return null;
+  }, [imgPath, rounds, columns]);
+
+  // Legacy configs can carry `prompts` only; normalize for lookups.
+  const configSamples = useMemo<SampleItem[]>(() => {
+    if (!sampleConfig) return [];
+    if (Array.isArray(sampleConfig.samples)) return sampleConfig.samples;
+    return (sampleConfig.prompts ?? []).map(prompt => ({ prompt }));
+  }, [sampleConfig]);
+
+  // Which slot is this in the *current* config? Used to spot "the prompt was
+  // edited after this image was made".
+  const currentSampleItem = useMemo<SampleItem | null>(() => {
+    if (!sampleConfig) return null;
+    if (slotInfo?.slot.id) {
+      // an ID that no longer exists means the prompt was deleted; do not fall
+      // back to a positional prompt and mislabel the image
+      return configSamples.find(sample => sample.id === slotInfo.slot.id) ?? null;
+    }
+    const index = slotInfo?.slot.index ?? imgInfo.promptIdx;
+    if (index < 0 || index >= configSamples.length) return null;
+    return configSamples[index];
+  }, [sampleConfig, configSamples, imgInfo.promptIdx, slotInfo]);
+
+  // Prefer the prompt recorded when the image was generated; the editor may
+  // long since have changed (or removed) the current one.
+  const sampleItem = useMemo<SampleItem | null>(() => {
+    if (slotInfo) return (slotInfo.slot.sample as unknown as SampleItem | null | undefined) ?? null;
+    return currentSampleItem;
+  }, [slotInfo, currentSampleItem]);
+
   const setImageAtIndex = useCallback(
     (idx: number) => {
       if (idx < 0 || idx >= sampleImages.length) return;
@@ -95,38 +147,89 @@ export default function SampleImageViewer({
     [sampleImages, numSamples, onChange],
   );
 
+  const goToPath = useCallback(
+    (next: string) => {
+      setShowingControlIdx(null);
+      onChange(next);
+    },
+    [onChange],
+  );
+
+  // Only slots that actually have a file: skipping blanks keeps left/right
+  // moving between visible images, not into empty columns.
+  const roundSlots = useMemo(() => {
+    if (!slotInfo) return [];
+    return slotInfo.round.slots
+      .filter(slot => Boolean(slot.path))
+      .sort((a, b) => a.index - b.index);
+  }, [slotInfo]);
+
   const currentIndex = useMemo(() => {
     if (!imgPath) return -1;
     return sampleImages.findIndex(img => img === imgPath);
   }, [imgPath, sampleImages]);
 
+  // Up/down follow the same prompt column into the adjacent sampling round.
+  // Left/right walk the images of the current round.
   const handleArrowUp = useCallback(() => {
+    if (slotInfo && rounds) {
+      const target = rounds[slotInfo.roundIndex - 1]?.slots.find(slot => slot.key === slotInfo.slot.key);
+      if (target?.path) goToPath(target.path);
+      return;
+    }
     if (currentIndex === -1) return;
     setImageAtIndex(currentIndex - numSamples);
-  }, [numSamples, currentIndex, setImageAtIndex]);
+  }, [slotInfo, rounds, goToPath, currentIndex, numSamples, setImageAtIndex]);
 
   const handleArrowDown = useCallback(() => {
+    if (slotInfo && rounds) {
+      const target = rounds[slotInfo.roundIndex + 1]?.slots.find(slot => slot.key === slotInfo.slot.key);
+      if (target?.path) goToPath(target.path);
+      return;
+    }
     if (currentIndex === -1) return;
     setImageAtIndex(currentIndex + numSamples);
-  }, [numSamples, currentIndex, setImageAtIndex]);
+  }, [slotInfo, rounds, goToPath, currentIndex, numSamples, setImageAtIndex]);
 
   const handleArrowLeft = useCallback(() => {
+    if (slotInfo) {
+      const position = roundSlots.findIndex(slot => slot.path === imgPath);
+      if (position > 0 && roundSlots[position - 1].path) goToPath(roundSlots[position - 1].path!);
+      return;
+    }
     if (currentIndex === -1) return;
     if (imgInfo.promptIdx === 0) return;
     const minIdx = currentIndex - imgInfo.promptIdx;
     const nextIdx = currentIndex - 1;
     if (nextIdx < minIdx) return;
     setImageAtIndex(nextIdx);
-  }, [sampleImages, currentIndex, imgInfo.promptIdx, setImageAtIndex]);
+  }, [slotInfo, roundSlots, imgPath, goToPath, sampleImages, currentIndex, imgInfo.promptIdx, setImageAtIndex]);
 
   const handleArrowRight = useCallback(() => {
+    if (slotInfo) {
+      const position = roundSlots.findIndex(slot => slot.path === imgPath);
+      if (position !== -1 && position + 1 < roundSlots.length && roundSlots[position + 1].path) {
+        goToPath(roundSlots[position + 1].path!);
+      }
+      return;
+    }
     if (currentIndex === -1) return;
     const stepMinIdx = currentIndex - imgInfo.promptIdx;
     const maxIdx = stepMinIdx + numSamples - 1;
     const nextIdx = currentIndex + 1;
     if (nextIdx > maxIdx) return;
     setImageAtIndex(nextIdx);
-  }, [sampleImages, currentIndex, imgInfo.promptIdx, setImageAtIndex]);
+  }, [
+    slotInfo,
+    roundSlots,
+    imgPath,
+    goToPath,
+    sampleImages,
+    currentIndex,
+    imgInfo.promptIdx,
+    numSamples,
+    setImageAtIndex,
+  ]);
 
   const handleDelete = useCallback(() => {
     if (!imgPath) return;
@@ -151,13 +254,6 @@ export default function SampleImageViewer({
       },
     });
   }, [imgPath, onChange, refreshSampleImages]);
-
-  const sampleItem = useMemo<SampleItem | null>(() => {
-    if (!sampleConfig) return null;
-    if (imgInfo.promptIdx < 0) return null;
-    if (imgInfo.promptIdx >= sampleConfig.samples.length) return null;
-    return sampleConfig.samples[imgInfo.promptIdx];
-  }, [sampleConfig, imgInfo.promptIdx]);
 
   const controlImages = useMemo<string[]>(() => {
     if (!imgPath) return [];
@@ -185,12 +281,13 @@ export default function SampleImageViewer({
 
   const seed = useMemo(() => {
     if (!sampleItem) return '?';
-    if (sampleItem.seed !== undefined) return sampleItem.seed;
+    if (sampleItem.seed !== undefined && sampleItem.seed !== null) return sampleItem.seed;
+    const slotIndex = slotInfo?.slot.index ?? imgInfo.promptIdx;
     if (sampleConfig?.walk_seed) {
-      return sampleConfig.seed + imgInfo.promptIdx;
+      return (sampleConfig?.seed ?? 0) + slotIndex;
     }
     return sampleConfig?.seed ?? '?';
-  }, [sampleItem, sampleConfig]);
+  }, [sampleItem, sampleConfig, slotInfo, imgInfo.promptIdx]);
 
   const displayedImgPath = useMemo(() => {
     if (showingControlIdx !== null && controlImages[showingControlIdx]) {
@@ -232,6 +329,18 @@ export default function SampleImageViewer({
       displayedImgPath &&
       !isAudio(displayedImgPath) &&
       !isVideo(displayedImgPath),
+  );
+
+  const displayStep = slotInfo?.round.step ?? imgInfo.step;
+  const displaySampleNumber = slotInfo
+    ? slotInfo.columnIndex >= 0
+      ? slotInfo.columnIndex + 1
+      : slotInfo.slot.index + 1
+    : imgInfo.promptIdx + 1;
+  // Only when the current job config still names a different prompt for this
+  // slot: deleting the prompt, or not resolving one, leaves the old label alone.
+  const currentPromptDiffers = Boolean(
+    slotInfo && currentSampleItem?.prompt && currentSampleItem.prompt !== sampleItem?.prompt,
   );
 
   // keyboard events while open
@@ -383,12 +492,22 @@ export default function SampleImageViewer({
             </div>
             {/* # make full width */}
             <div className="bg-gray-950 text-sm flex justify-between items-center px-4 py-2">
-              <div className="flex-1 relative h-10 min-w-0">
-                {sampleItem?.prompt && (
+              <div className="flex-1 relative min-h-10 max-h-24 min-w-0">
+                {(sampleItem?.prompt || currentPromptDiffers) && (
                   <div className="absolute inset-0 grid place-items-center overflow-auto mr-4">
                     <div className="w-full">
-                      <span className="text-gray-400 mr-1">Prompt:</span>
-                      <span className="whitespace-pre-wrap break-words">{sampleItem.prompt}</span>
+                      {sampleItem?.prompt && (
+                        <div>
+                          <span className="text-gray-400 mr-1">{slotInfo ? 'Prompt used:' : 'Prompt:'}</span>
+                          <span className="whitespace-pre-wrap break-words">{sampleItem.prompt}</span>
+                        </div>
+                      )}
+                      {currentPromptDiffers && (
+                        <div className="text-xs text-amber-300/80 mt-0.5">
+                          <span className="text-gray-400 mr-1">Current prompt:</span>
+                          <span className="whitespace-pre-wrap break-words">{currentSampleItem?.prompt}</span>
+                        </div>
+                      )}
                     </div>
                   </div>
                 )}
@@ -430,10 +549,10 @@ export default function SampleImageViewer({
 
               <div className="text-xs">
                 <div>
-                  <span className="text-gray-400">Step:</span> {imgInfo.step.toLocaleString()}
+                  <span className="text-gray-400">Step:</span> {displayStep.toLocaleString()}
                 </div>
                 <div>
-                  <span className="text-gray-400">Sample #:</span> {imgInfo.promptIdx + 1}
+                  <span className="text-gray-400">Sample #:</span> {displaySampleNumber}
                 </div>
                 <div>
                   <span className="text-gray-400">Seed:</span> {seed}

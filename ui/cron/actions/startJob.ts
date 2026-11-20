@@ -7,6 +7,101 @@ import { TOOLKIT_ROOT, getTrainingFolder, getHFToken, getModelsPath } from '../p
 import { resolveDetachedPythonPath } from '../pythonPath';
 const isWindows = process.platform === 'win32';
 
+// Sample prompt IDs are normalized again here so jobs created before IDs
+// existed get them even when they are launched without being re-saved.
+// The rules live in ui/src/utils/sampleIds.ts; this copy keeps the worker's
+// compiled layout (dist/cron/...) intact by not importing outside ui/cron.
+const SAMPLE_ID_PREFIX = 'smp_';
+const SAMPLE_MEDIA_EXTS = ['png', 'jpg', 'jpeg', 'webp', 'mp4', 'gif', 'bmp', 'mp3', 'wav', 'flac', 'ogg', 'txt'];
+
+const randomSampleId = (taken: Set<string>): string => {
+  for (let attempt = 0; attempt < 100; attempt++) {
+    const bytes = new Uint8Array(4);
+    const webCrypto = (globalThis as { crypto?: { getRandomValues?: (array: Uint8Array) => Uint8Array } }).crypto;
+    if (webCrypto?.getRandomValues) webCrypto.getRandomValues(bytes);
+    else for (let i = 0; i < bytes.length; i++) bytes[i] = Math.floor(Math.random() * 256);
+    const id = `${SAMPLE_ID_PREFIX}${Array.from(bytes, b => b.toString(16).padStart(2, '0')).join('')}`;
+    if (!taken.has(id)) return id;
+  }
+  return `${SAMPLE_ID_PREFIX}${(Date.now() & 0xffffffff).toString(16).padStart(8, '0')}`;
+};
+
+const folderHasSampleMedia = async (folder: string): Promise<boolean> => {
+  try {
+    const names = await fs.promises.readdir(folder);
+    return names.some(name => {
+      const lower = name.toLowerCase();
+      if (lower.startsWith('.')) return false;
+      const dot = lower.lastIndexOf('.');
+      return dot > 0 && SAMPLE_MEDIA_EXTS.includes(lower.slice(dot + 1));
+    });
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * Assign IDs, repair duplicates, and stamp the one-time legacy slot map before
+ * the config the trainer reads is written. Returns whether the job row needs a
+ * matching update.
+ */
+const normalizeSampleIdentity = async (jobConfig: any, jobFolder: string): Promise<boolean> => {
+  const sampleConfig = jobConfig?.config?.process?.[0]?.sample;
+  if (!sampleConfig || !Array.isArray(sampleConfig.samples)) return false;
+  let changed = false;
+
+  if (Array.isArray(sampleConfig.prompts) && sampleConfig.prompts.length > 0) {
+    if (sampleConfig.samples.length === 0) {
+      sampleConfig.samples = sampleConfig.prompts.map((prompt: string) => ({ prompt }));
+    }
+    delete sampleConfig.prompts;
+    changed = true;
+  }
+
+  const taken = new Set<string>();
+  for (const sample of sampleConfig.samples) {
+    const id = sample && typeof sample.id === 'string' ? sample.id.trim() : '';
+    if (id) taken.add(id);
+  }
+  const seen = new Set<string>();
+  for (const sample of sampleConfig.samples) {
+    if (!sample || typeof sample !== 'object') continue;
+    let id = typeof sample.id === 'string' ? sample.id.trim() : '';
+    if (!id) {
+      id = randomSampleId(taken);
+      taken.add(id);
+      sample.id = id;
+      changed = true;
+    } else if (id !== sample.id) {
+      sample.id = id;
+      changed = true;
+    }
+    if (seen.has(id)) {
+      // a duplicate cannot identify a slot; give the later one a fresh ID
+      const fresh = randomSampleId(taken);
+      taken.add(fresh);
+      sample.id = fresh;
+      id = fresh;
+      changed = true;
+    }
+    seen.add(id);
+  }
+
+  if (!Array.isArray(sampleConfig.legacy_order) || sampleConfig.legacy_order.length === 0) {
+    if (await folderHasSampleMedia(path.join(jobFolder, 'samples'))) {
+      const order = sampleConfig.samples
+        .map((sample: any) => (typeof sample?.id === 'string' ? sample.id : null))
+        .filter((id: string | null): id is string => id !== null);
+      if (order.length > 0) {
+        sampleConfig.legacy_order = order;
+        changed = true;
+      }
+    }
+  }
+
+  return changed;
+};
+
 const appendJobLog = (logPath: string, message: string) => {
   fs.appendFile(logPath, message, error => {
     if (error) console.error('Error writing to job log:', error);
@@ -217,6 +312,27 @@ const startAndWatchJob = (job: Job) => {
     // update the config dataset path
     const jobConfig = JSON.parse(job.job_config);
     jobConfig.config.process[0].sqlite_db_path = path.join(TOOLKIT_ROOT, 'aitk_db.db');
+
+    // Older jobs may predate sample IDs. Normalize before the trainer reads the
+    // config, and mirror the result into the row so the UI sees the same IDs.
+    try {
+      if (await normalizeSampleIdentity(jobConfig, trainingFolder)) {
+        await prisma.job.update({
+          where: { id: jobID },
+          data: { job_config: JSON.stringify(jobConfig) },
+        });
+      }
+    } catch (error) {
+      console.error('Error normalizing sample IDs at launch:', error);
+    }
+
+    // A reload flag left from a previous run is redundant: the config written
+    // below is already the current one.
+    try {
+      fs.rmSync(path.join(trainingFolder, '.sample_config_reload'), { force: true });
+    } catch {
+      // nothing to clear
+    }
 
     // Old saved jobs still name the retired trainer types. Both are strict
     // predecessors of diffusion_trainer; launch them through it so job flags

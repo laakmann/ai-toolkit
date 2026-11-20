@@ -2,6 +2,7 @@
 import { isMac } from '@/helpers/basic';
 import { defaultSampleConfig } from '@/helpers/defaultSamples';
 import { JobConfig, SampleConfig, DatasetConfig, SliderConfig } from '@/types';
+import { ensureSampleIds } from '@/utils/sampleIds';
 
 export const defaultDatasetConfig: DatasetConfig = {
   folder_path: '/path/to/images/folder',
@@ -140,6 +141,12 @@ export const migrateJobConfig = (jobConfig: JobConfig): JobConfig => {
     }
     jobConfig.config.process[0].sample.samples = newSamples;
     delete jobConfig.config.process[0].sample.prompts;
+  }
+
+  // give every prompt a stable slot identity; existing IDs are kept
+  const sampleConfig = jobConfig?.config?.process?.[0]?.sample;
+  if (Array.isArray(sampleConfig?.samples)) {
+    ensureSampleIds(sampleConfig.samples);
   }
 
   // upgrade job from ui_trainer to diffusion_trainer
