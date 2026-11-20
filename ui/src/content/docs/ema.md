@@ -116,7 +116,7 @@ A restart is cheaper than it looks, and none of the cost is the EMA lag:
 
 ## Picking a value
 
-1. Leave `use_ema` on. The cost is one extra copy of the LoRA weights in memory and one elementwise update per step.
+1. Leave `use_ema` on. The cost is one extra copy of the trainable weights in their training dtype — for a LoRA that is `float32`, so about twice the size of the bf16 file you ship — and one elementwise update per step. A preview or save also needs a temporary second copy while the averaged weights are swapped in. See [Where the VRAM goes](/docs?a=vram) for the sizes.
 2. Set `ema_decay` so the window is ~1% of your step count: `0.99` for 10k steps, `0.995` for 40k.
 3. Do not raise decay to "make it smoother". If results are grainy, the EMA window is rarely the cause at 0.99 — loss shape, learning rate and data are.
 4. Evaluate the saved file, not the live progress bar. Sampling already uses the EMA, so previews are a fair preview.

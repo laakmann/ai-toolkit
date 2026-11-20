@@ -488,6 +488,7 @@ export default function SimpleJob({
               <FormGroup label="Options">
                 <Checkbox
                   label="Low VRAM"
+                  docKey="model.low_vram"
                   checked={jobConfig.config.process[0].model.low_vram}
                   onChange={value => setJobConfig(value, 'config.process[0].model.low_vram')}
                 />
@@ -809,6 +810,7 @@ export default function SimpleJob({
               <div>
                 <SelectInput
                   label="Optimizer"
+                  docKey="train.optimizer"
                   value={jobConfig.config.process[0].train.optimizer}
                   onChange={value => setJobConfig(value, 'config.process[0].train.optimizer')}
                   options={[

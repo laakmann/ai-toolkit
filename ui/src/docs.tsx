@@ -258,6 +258,22 @@ const docs: { [key: string]: ConfigDoc } = {
       </>
     ),
   },
+  'model.low_vram': {
+    title: 'Low VRAM',
+    description: (
+      <>
+        Load the transformer and text encoder in a way that avoids holding a second full copy on the GPU while the
+        model is quantized and LoRAs are fused. This changes startup, not the training loop: placement during training
+        is decided by what each phase needs, so the text encoder still lives on the GPU unless you unload it or cache
+        text embeddings.
+        <br />
+        <br />
+        Slow to start (quantization and fusing run on the CPU), normal speed to train. If you need model weights off
+        the GPU during training itself, that is Layer Offloading.
+      </>
+    ),
+    href: '/docs?a=vram',
+  },
   'model.layer_offloading': {
     title: (
       <>
@@ -287,6 +303,7 @@ const docs: { [key: string]: ConfigDoc } = {
         (close to 0%) for best performance, but you can offload more if you need the memory.
       </>
     ),
+    href: '/docs?a=vram',
   },
   'model.qie.match_target_res': {
     title: 'Match Target Res',
@@ -354,6 +371,21 @@ const docs: { [key: string]: ConfigDoc } = {
         the same batch size.
       </>
     ),
+  },
+  'train.optimizer': {
+    title: 'Optimizer',
+    description: (
+      <>
+        Adam-family optimizers keep two moment buffers per trainable parameter. <code>adamw</code> stores them in fp32
+        — 8 bytes per parameter — while <code>adamw8bit</code> stores them in 8 bits, about 2 bytes per parameter.
+        That is roughly four times less optimizer state for a quality trade that is generally negligible on LoRA.
+        <br />
+        <br />
+        Prefer <code>adamw8bit</code> when optimizer state is what keeps a run from fitting. Prefer{' '}
+        <code>adamw</code> when you have the headroom, want the reference implementation, or are not training on CUDA.
+      </>
+    ),
+    href: '/docs?a=vram',
   },
   'train.ema_config': {
     title: 'EMA (Exponential Moving Average)',
