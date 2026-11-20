@@ -4,6 +4,24 @@ export const CHANGELOG_REPO_URL = 'https://github.com/laakmann/ai-toolkit';
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    id: 'optimizer-state-mismatch',
+    title: 'Switching optimizer on resume no longer crashes on the first step',
+    summary:
+      'Resuming a run with a different optimizer type loaded the old `optimizer.pt` anyway. torch copies state keys verbatim, so a torch AdamW file (`exp_avg`) handed to bitsandbytes AdamW8bit (`state1`) loaded without complaint and then failed at `optimizer.step()` with `KeyError: \'state1\'` — not an OOM, and nothing in the log explained it.',
+    bullets: [
+      '`optimizer.pt` now records the optimizer class that produced it. If the run uses a different one, the file is skipped, a clear line says why, and the new optimizer starts from a fresh state; model weights and step count still resume.',
+      'Files written before this change carry no tag and are checked by state-key family — bitsandbytes (`state1`/`state2`) versus everything else (`exp_avg`, `momentum_buffer`, …). The AdamW → AdamW8bit case that prompted this is refused.',
+      'The guard also removes a silent failure: AdamW → Lion would have loaded Adam\'s `exp_avg` into Lion and trained on the wrong moments instead of stopping.',
+      'The saved name is taken from the real optimizer, not accelerate\'s `AcceleratedOptimizer` wrapper, because `unwrap_model` only understands model wrappers.',
+    ],
+    date: '2026-11-19',
+    kind: 'fix',
+    area: 'training',
+    commits: ['e082f828'],
+    where: [{ label: 'Job → log (optimizer state line at startup)', href: '/jobs' }],
+    configKeys: ['train.optimizer'],
+  },
+  {
     id: 'sampling-report-accumulation',
     title: 'The startup sampling report counts gradient accumulation',
     summary:
