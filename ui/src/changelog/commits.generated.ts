@@ -5,12 +5,14 @@ import type { ChangelogCommit, ChangelogRange } from './types';
 export const CHANGELOG_BASE: ChangelogRange = {
   baseCommit: "4a7f28532ed6fe81d9f8c00718878bb3b8739015",
   baseVersion: "0.13.42",
-  headCommit: "7049c99861e657c6b43165368f7059a2b9b1670c",
+  headCommit: "6d808c9c6020641570987cb9113f8fc6c992ab89",
   branch: "test",
   generatedAt: "2026-11-21",
 };
 
 export const CHANGELOG_COMMITS: ChangelogCommit[] = [
+  { hash: "6d808c9c6020641570987cb9113f8fc6c992ab89", shortHash: "6d808c9c", date: "2026-11-21", type: "fix", scope: "evaluate", subject: "restore the last selection and repeat runs outside the current filter" },
+  { hash: "65c284f80987b2c524f1c4aabcf8b76520e85460", shortHash: "65c284f8", date: "2026-11-21", type: "chore", scope: "changelog", subject: "note the dataset evaluation workspace" },
   { hash: "7049c99861e657c6b43165368f7059a2b9b1670c", shortHash: "7049c998", date: "2026-11-21", type: "feat", scope: "ui", subject: "add a dataset evaluation workspace" },
   { hash: "0ee52dc1bb270132dfa6117de05ade5154488210", shortHash: "0ee52dc1", date: "2026-11-21", type: "chore", scope: "changelog", subject: "note Generate result settings reuse" },
   { hash: "7d124cc97a4b60b56ce8d9b953960344cb1ce65e", shortHash: "7d124cc9", date: "2026-11-21", type: "feat", scope: "ui", subject: "reuse a Generate result's prompt and settings" },
