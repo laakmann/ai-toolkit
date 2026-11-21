@@ -1053,7 +1053,13 @@ function EvaluatePageInner() {
             <PanelRight className="w-4 h-4" />
           </button>
           <span className="text-gray-500 hidden sm:inline">
-            {ready ? (health?.current ? `engine busy · ${health.current.arch}` : 'engine ready') : 'engine stopped'}
+            {ready
+              ? health?.current
+                ? `engine busy · ${health.current.arch}`
+                : 'engine ready'
+              : engineStatus?.engine
+                ? `engine ${engineStatus.engine.status}`
+                : 'engine stopped'}
           </span>
           {!ready && (
             <>
@@ -1158,6 +1164,12 @@ function EvaluatePageInner() {
                     : 'dimensions unknown'}
                 </span>
                 <div className="flex-1" />
+                {running && progress ? (
+                  <span className="text-blue-300">
+                    step {progress.step}
+                    {progress.total ? `/${progress.total}` : ''}
+                  </span>
+                ) : null}
                 <span className={runsByImage.has(selectedImage.path) ? 'text-emerald-300' : 'text-gray-600'}>
                   {runsByImage.get(selectedImage.path)?.count || 0} tested
                 </span>
