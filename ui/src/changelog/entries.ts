@@ -4,6 +4,27 @@ export const CHANGELOG_REPO_URL = 'https://github.com/laakmann/ai-toolkit';
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    id: 'evaluate-prompt-draft-editor',
+    title: 'Evaluate edits a prompt draft and never writes the dataset caption',
+    summary:
+      'The caption editor opened from Evaluate used to save through the same endpoint as the Datasets page, silently overwriting the caption file next to the image. In Evaluate it is now a prompt draft: it still gives you the full-image box editor and Ideogram layout tools, but edits only change the prompt for the evaluation.',
+    bullets: [
+      'The **Caption** tab remains a read-only view of the dataset caption, with **Use caption as prompt** as the explicit hand-off.',
+      '**Edit prompt & boxes** (Caption tab, comparison header, and Prompt panel) opens the editor in prompt-draft mode, labelled **Prompt draft — the dataset caption is not modified**.',
+      'The save action reads **Use in prompt**, and draft mode hides image deletion entirely.',
+      'Bounding boxes edited in the draft are used for the comparison overlay, so the preview matches what is sent to the engine.',
+      'The Datasets page keeps the real caption editor and its existing write behavior.',
+    ],
+    date: '2026-11-21',
+    kind: 'fix',
+    area: 'ui',
+    commits: ['c81aaf33'],
+    where: [
+      { label: 'Evaluate → Caption', href: '/evaluate' },
+      { label: 'Documents → Evaluating checkpoints', href: '/docs?a=evaluate' },
+    ],
+  },
+  {
     id: 'evaluate-overlay-aligned-frame',
     title: 'Overlay comparison stays aligned to the target and no longer overflows the slider',
     summary:

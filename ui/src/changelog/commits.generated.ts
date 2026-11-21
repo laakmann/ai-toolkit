@@ -5,12 +5,14 @@ import type { ChangelogCommit, ChangelogRange } from './types';
 export const CHANGELOG_BASE: ChangelogRange = {
   baseCommit: "4a7f28532ed6fe81d9f8c00718878bb3b8739015",
   baseVersion: "0.13.42",
-  headCommit: "13403108ecbac72d147eb1fb385e80135526d9bf",
+  headCommit: "c81aaf33a60c8fbc16c1f223f48212efb7b9e32e",
   branch: "test",
   generatedAt: "2026-11-21",
 };
 
 export const CHANGELOG_COMMITS: ChangelogCommit[] = [
+  { hash: "c81aaf33a60c8fbc16c1f223f48212efb7b9e32e", shortHash: "c81aaf33", date: "2026-11-21", type: "fix", scope: "evaluate", subject: "edit a prompt draft instead of writing the dataset caption" },
+  { hash: "df7dcb8a1521532ebcd243f258d8dcc2be8a11da", shortHash: "df7dcb8a", date: "2026-11-21", type: "chore", scope: "changelog", subject: "note the overlay comparison alignment fix" },
   { hash: "13403108ecbac72d147eb1fb385e80135526d9bf", shortHash: "13403108", date: "2026-11-21", type: "fix", scope: "evaluate", subject: "size the comparison frame to the pane so overlay stays aligned" },
   { hash: "dab4385df4dc510883b30cc0bc92558ff1ec6430", shortHash: "dab4385d", date: "2026-11-21", type: "chore", scope: "changelog", subject: "include the history hydration fix" },
   { hash: "a72328f1ab87a9e5b9ab1b4c07ccd1f342e5317c", shortHash: "a72328f1", date: "2026-11-21", type: "fix", scope: "evaluate", subject: "keep the history tab open when hydrating a run" },
