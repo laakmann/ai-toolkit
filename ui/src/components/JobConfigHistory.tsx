@@ -204,6 +204,18 @@ function datasetSettings(dataset: Record<string, any> | null): [string, unknown]
   );
 }
 
+function isNumRepeatsChange(change: ConfigChange): boolean {
+  return change.path[change.path.length - 1] === 'num_repeats';
+}
+
+function datasetRepeatsSummary(group: DatasetGroup): { before: string; after: string } | null {
+  if (group.status !== 'edited' || !group.changes.some(isNumRepeatsChange)) return null;
+  const before = formatRepeats(group.before?.resolution, group.before?.num_repeats);
+  const after = formatRepeats(group.after?.resolution, group.after?.num_repeats);
+  if (!before || !after || before === after) return null;
+  return { before, after };
+}
+
 function datasetSettingRow(change: ConfigChange, keyIndex: number) {
   const suffix =
     change.path.length > 5 ? formatConfigPath(change.path.slice(5)) : (change.itemKey ?? change.label ?? 'dataset');
@@ -239,6 +251,8 @@ function datasetGroupRow(group: DatasetGroup, keyIndex: number) {
   const name = datasetName(dataset);
   const detail = datasetDetail(dataset);
   const settings = datasetSettings(dataset);
+  const repeatsSummary = datasetRepeatsSummary(group);
+  const settingChanges = repeatsSummary ? group.changes.filter(change => !isNumRepeatsChange(change)) : group.changes;
 
   const sign = group.status === 'added' ? '+' : group.status === 'removed' ? '−' : '~';
   const signColor =
@@ -268,7 +282,18 @@ function datasetGroupRow(group: DatasetGroup, keyIndex: number) {
       </div>
 
       {group.status === 'edited' ? (
-        <ul className="space-y-1 pl-5">{group.changes.map((change, index) => datasetSettingRow(change, index))}</ul>
+        <ul className="space-y-1 pl-5">
+          {repeatsSummary && (
+            <li key="repeats-summary" className="flex flex-wrap items-baseline gap-2">
+              <span className="font-mono text-amber-400">~</span>
+              <span className="text-gray-300">num_repeats</span>
+              <span className="font-mono text-xs text-gray-400 break-all">
+                {repeatsSummary.before} → {repeatsSummary.after}
+              </span>
+            </li>
+          )}
+          {settingChanges.map((change, index) => datasetSettingRow(change, index))}
+        </ul>
       ) : (
         <div className="space-y-1 pl-5">
           {detail && <div className="text-xs text-gray-500 break-all">{detail}</div>}
