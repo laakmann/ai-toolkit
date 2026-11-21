@@ -5,12 +5,14 @@ import type { ChangelogCommit, ChangelogRange } from './types';
 export const CHANGELOG_BASE: ChangelogRange = {
   baseCommit: "4a7f28532ed6fe81d9f8c00718878bb3b8739015",
   baseVersion: "0.13.42",
-  headCommit: "e13234872898f02c826c5a3dc6a206d6934e6f67",
+  headCommit: "3a6e16dcb795e3a86b1b8afa768e7ea3da54bc31",
   branch: "test",
   generatedAt: "2026-11-21",
 };
 
 export const CHANGELOG_COMMITS: ChangelogCommit[] = [
+  { hash: "3a6e16dcb795e3a86b1b8afa768e7ea3da54bc31", shortHash: "3a6e16dc", date: "2026-11-21", type: "fix", scope: "evaluate", subject: "avoid stacking notices over errors" },
+  { hash: "9cba25cc2890de31f5e489c863e105926402028e", shortHash: "9cba25cc", date: "2026-11-21", type: "chore", scope: "changelog", subject: "include the evaluation sizing fix" },
   { hash: "e13234872898f02c826c5a3dc6a206d6934e6f67", shortHash: "e1323487", date: "2026-11-21", type: "fix", scope: "evaluate", subject: "use the computed aspect size for generate and queue" },
   { hash: "3109de75385883fac19f28058052b4840a7813be", shortHash: "3109de75", date: "2026-11-21", type: "chore", scope: "changelog", subject: "include the evaluation follow-up fixes" },
   { hash: "66f812773476e34844577b861f62e4d22e79dbc5", shortHash: "66f81277", date: "2026-11-21", type: "fix", scope: "evaluate", subject: "reveal a batch result's image when opening it from history" },

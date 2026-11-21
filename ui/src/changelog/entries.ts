@@ -22,7 +22,7 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
     date: '2026-11-21',
     kind: 'feature',
     area: 'ui',
-    commits: ['7049c998', '6d808c9c', '507218b1', '189c9d95', '66f81277', 'e1323487'],
+    commits: ['7049c998', '6d808c9c', '507218b1', '189c9d95', '66f81277', 'e1323487', '3a6e16dc'],
     where: [
       { label: 'Evaluate', href: '/evaluate' },
       { label: 'Documents → Evaluating checkpoints', href: '/docs?a=evaluate' },
