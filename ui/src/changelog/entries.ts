@@ -10,14 +10,16 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
       'The history diff treated a dataset as a single opaque item keyed only by `folder_path`, so a renamed path or a host/container root difference showed up as one whole dataset deleted and another inserted — with none of the edited settings visible. Datasets are now matched by path, basename, or position, and the summary groups changes by dataset.',
     bullets: [
       'Each changed dataset is shown once as `Dataset 3 · name` with **Added**, **Removed**, or **Edited**, followed by the individual settings that changed, such as `num_repeats: 1 → 4` or `+ is_reg: true`.',
+      'Per-resolution repeat edits are shown as paired labels — `512×4 / 768×2 / 1024×1` → `512×4 / 768×1 / 1024×1` — so the row names the resolution instead of only the raw repeat values.',
       'Added and removed datasets list their non-empty settings and a compact path/repeats summary instead of dumping the whole config object.',
       'Dataset paths are normalized (`folder_path` or legacy `dataset_path`, slash direction, trailing slash), and duplicate folder entries are paired by their settings. A dataset stored under a different root now compares as the same dataset.',
       'The history header has a new **Summary / YAML diff** switch. The YAML diff uses the existing Since previous / Since initial baseline and shows the two configs in a Monaco diff editor.',
     ],
     date: '2026-11-20',
+    endDate: '2026-11-21',
     kind: 'fix',
     area: 'ui',
-    commits: ['883c4236'],
+    commits: ['883c4236', '6ece9138'],
     where: [{ label: 'Job → History', href: '/jobs' }],
   },
   {

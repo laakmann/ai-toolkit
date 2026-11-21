@@ -5,12 +5,15 @@ import type { ChangelogCommit, ChangelogRange } from './types';
 export const CHANGELOG_BASE: ChangelogRange = {
   baseCommit: "4a7f28532ed6fe81d9f8c00718878bb3b8739015",
   baseVersion: "0.13.42",
-  headCommit: "883c423679d1af43eff4a7e10374341c02da8c7b",
+  headCommit: "6ece9138fcaaf01705cfc282f60e8d809c58184c",
   branch: "test",
-  generatedAt: "2026-11-20",
+  generatedAt: "2026-11-21",
 };
 
 export const CHANGELOG_COMMITS: ChangelogCommit[] = [
+  { hash: "6ece9138fcaaf01705cfc282f60e8d809c58184c", shortHash: "6ece9138", date: "2026-11-21", type: "fix", scope: "ui", subject: "pair num_repeats changes with their resolutions" },
+  { hash: "2e4f045c5dc413d629467d9a9ecd5ad78dea06a5", shortHash: "2e4f045c", date: "2026-11-21", type: "chore", scope: null, subject: "sync local work 2026-11-21 07:16" },
+  { hash: "3df433df495fd1adab82873b5ed2a0ccb7ab1f28", shortHash: "3df433df", date: "2026-11-20", type: "chore", scope: "changelog", subject: "note the job history dataset diff" },
   { hash: "883c423679d1af43eff4a7e10374341c02da8c7b", shortHash: "883c4236", date: "2026-11-20", type: "fix", scope: "ui", subject: "show dataset setting changes in job history" },
   { hash: "d38ca34758b8b184f4e84509bbf0a5600b774c7a", shortHash: "d38ca347", date: "2026-11-20", type: "docs", scope: "ui", subject: "explain the optimizer options and their tradeoffs" },
   { hash: "681b0f5f0e542de1506112f736de007e27df4d14", shortHash: "681b0f5f", date: "2026-11-20", type: "chore", scope: "changelog", subject: "note the sample slot and preview release" },
