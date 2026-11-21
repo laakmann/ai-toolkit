@@ -13,6 +13,9 @@ interface Props {
   prompt: string;
   onPromptChange: (prompt: string) => void;
   promptModified: boolean;
+  editedSinceRun: boolean;
+  loadedRunLabel: string | null;
+  settingsDirtySinceRun: boolean;
   onResetPrompt: () => void;
   targetWidth: number | null;
   targetHeight: number | null;
@@ -70,6 +73,9 @@ export default function RunControls({
   prompt,
   onPromptChange,
   promptModified,
+  editedSinceRun,
+  loadedRunLabel,
+  settingsDirtySinceRun,
   onResetPrompt,
   targetWidth,
   targetHeight,
@@ -125,13 +131,34 @@ export default function RunControls({
         </div>
       </div>
 
-      <div className="rounded-lg border border-gray-800 bg-gray-900/50 p-2 space-y-1.5">
+      <div
+        className={`rounded-lg border bg-gray-900/50 p-2 space-y-1.5 ${
+          promptModified || editedSinceRun ? 'border-amber-800/80 ring-1 ring-amber-800/30' : 'border-gray-800'
+        }`}
+      >
         <div className="flex items-center gap-2">
           <span className="text-[11px] font-semibold uppercase tracking-wide text-gray-400 flex-1">Prompt</span>
-          {promptModified ? (
-            <span className="rounded bg-amber-950/80 text-amber-200 px-1 py-0.5 text-[10px]">modified</span>
+          {editedSinceRun ? (
+            <span
+              className="rounded bg-amber-950/80 text-amber-200 px-1 py-0.5 text-[10px]"
+              title="Your prompt differs from the run that was loaded"
+            >
+              edited since run
+            </span>
+          ) : promptModified ? (
+            <span
+              className="rounded bg-amber-950/80 text-amber-200 px-1 py-0.5 text-[10px]"
+              title="The prompt differs from the target image caption"
+            >
+              modified from caption
+            </span>
           ) : (
             <span className="text-[10px] text-emerald-400">caption</span>
+          )}
+          {settingsDirtySinceRun && (
+            <span className="rounded bg-amber-950/60 text-amber-200 px-1 py-0.5 text-[10px]" title="Sampling settings differ from the loaded run">
+              settings edited
+            </span>
           )}
           <button
             type="button"
@@ -158,6 +185,16 @@ export default function RunControls({
           rows={7}
           placeholder="Prompt from the dataset caption"
         />
+        {loadedRunLabel && (
+          <div className="flex items-center gap-2 text-[10px] text-gray-500">
+            <span className="rounded bg-gray-950/80 px-1 py-0.5 text-blue-300" title="Prompt and settings loaded from this run">
+              loaded from run
+            </span>
+            <span className="truncate flex-1" title={loadedRunLabel}>
+              {loadedRunLabel}
+            </span>
+          </div>
+        )}
         {triggerWord && (
           <div className="flex items-center gap-2 rounded border border-gray-800 bg-gray-950/60 px-2 py-1">
             <span className="text-[10px] text-gray-500 flex-1 truncate" title={triggerWord}>

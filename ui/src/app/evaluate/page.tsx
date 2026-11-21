@@ -117,6 +117,36 @@ const saveQueue = (jobId: string, queue: EvalQueueItem[]) => {
 const errorText = (error: any): string =>
   error?.response?.data?.error || error?.response?.data?.message || error?.message || String(error);
 
+const sampleFromRunDetail = (
+  detail: FullEvaluationRun,
+  run?: EvaluationRunSummary,
+): EvalSampleSettings => {
+  const sample = detail.settings.sample || {};
+  return {
+    width: typeof sample.width === 'number' ? sample.width : run?.width || 1024,
+    height: typeof sample.height === 'number' ? sample.height : run?.height || 1024,
+    num_inference_steps:
+      typeof sample.num_inference_steps === 'number'
+        ? sample.num_inference_steps
+        : run?.steps || 30,
+    guidance_scale: typeof sample.guidance_scale === 'number' ? sample.guidance_scale : 4,
+    seed: typeof sample.seed === 'number' ? sample.seed : run?.seed ?? -1,
+    negative_prompt:
+      typeof sample.negative_prompt === 'string' ? sample.negative_prompt : '',
+  };
+};
+
+const sameSample = (a: EvalSampleSettings, b: EvalSampleSettings): boolean =>
+  a.width === b.width &&
+  a.height === b.height &&
+  a.num_inference_steps === b.num_inference_steps &&
+  a.guidance_scale === b.guidance_scale &&
+  a.seed === b.seed &&
+  a.negative_prompt === b.negative_prompt;
+
+const validTriggerMode = (value: unknown): TriggerMode | null =>
+  value === 'aitk' || value === 'tokens' || value === 'off' ? value : null;
+
 const defaultSampleFrom = (context: EvaluationContext | null): EvalSampleSettings => {
   const sample = context?.jobConfig?.config?.process?.[0]?.sample || {};
   return {
@@ -188,6 +218,8 @@ function EvaluatePageInner() {
   const [runsRefresh, setRunsRefresh] = useState(0);
   const [selectedRunId, setSelectedRunId] = useState<string | null>(null);
   const [selectedRunDetail, setSelectedRunDetail] = useState<FullEvaluationRun | null>(null);
+  const [loadedRun, setLoadedRun] = useState<FullEvaluationRun | null>(null);
+  const pendingHydrationRef = useRef<{ imagePath: string; prompt: string; sourcePrompt: string } | null>(null);
 
   const [tab, setTab] = useState<RightTab>(persisted.tab || 'run');
   const [browserOpen, setBrowserOpen] = useState<boolean>(persisted.browserOpen ?? true);
@@ -318,6 +350,9 @@ function EvaluatePageInner() {
         if (!firstContextLoadRef.current) setSelectedPath(null);
         firstContextLoadRef.current = false;
         setSelectedRunId(null);
+        setSelectedRunDetail(null);
+        setLoadedRun(null);
+        pendingHydrationRef.current = null;
         setRuns([]);
         setCheckedImages(new Set());
         setNotice(
@@ -426,6 +461,22 @@ function EvaluatePageInner() {
     const controller = new AbortController();
     const imageChanged = lastCaptionImageRef.current !== selectedImage.path;
     const previousCaption = lastCaptionRef.current;
+    // A run selected from another image hydrates the prompt before/while this
+    // fetch is in flight. Never let the caption seed overwrite it.
+    if (pendingHydrationRef.current && pendingHydrationRef.current.imagePath !== selectedImage.path) {
+      pendingHydrationRef.current = null;
+    }
+    const applyPendingHydration = (text: string) => {
+      const pending = pendingHydrationRef.current;
+      if (pending && pending.imagePath === selectedImage.path) {
+        setCaption(text);
+        setSourcePrompt(pending.sourcePrompt);
+        setPrompt(pending.prompt);
+        pendingHydrationRef.current = null;
+        return true;
+      }
+      return false;
+    };
     apiClient
       .post(
         '/api/caption/get',
@@ -435,20 +486,24 @@ function EvaluatePageInner() {
       .then(response => {
         if (cancelled) return;
         const text = typeof response.data === 'string' ? response.data : '';
-        setCaption(text);
-        setSourcePrompt(text);
-        // A new image always seeds the prompt. A caption reload/edit only
-        // updates the prompt when it still matched the old caption, so a
-        // deliberately modified prompt is not clobbered by saving a caption.
-        if (imageChanged || promptsMatch(promptRef.current, previousCaption)) setPrompt(text);
+        if (!applyPendingHydration(text)) {
+          setCaption(text);
+          setSourcePrompt(text);
+          // A new image always seeds the prompt. A caption reload/edit only
+          // updates the prompt when it still matched the old caption, so a
+          // deliberately modified prompt is not clobbered by saving a caption.
+          if (imageChanged || promptsMatch(promptRef.current, previousCaption)) setPrompt(text);
+        }
         lastCaptionImageRef.current = selectedImage.path;
         lastCaptionRef.current = text;
       })
       .catch(err => {
         if (cancelled || err?.name === 'AbortError' || err?.code === 'ERR_CANCELED') return;
-        setCaption('');
-        setSourcePrompt('');
-        if (imageChanged) setPrompt('');
+        if (!applyPendingHydration('')) {
+          setCaption('');
+          setSourcePrompt('');
+          if (imageChanged) setPrompt('');
+        }
         lastCaptionImageRef.current = selectedImage.path;
         lastCaptionRef.current = '';
       });
@@ -593,6 +648,43 @@ function EvaluatePageInner() {
       cancelled = true;
     };
   }, [jobId, selectedRunId]);
+
+  const loadedRunForImage = useMemo(
+    () =>
+      loadedRun && loadedRun.settings.source?.image_path === selectedPath ? loadedRun : null,
+    [loadedRun, selectedPath],
+  );
+
+  const promptDiffersFromCaption = !promptsMatch(caption, prompt);
+  const loadedRunPrompt = loadedRunForImage?.prompt || null;
+  const editedSinceRun = !!loadedRunPrompt && !promptsMatch(loadedRunPrompt, prompt);
+  const loadedRunLabel = loadedRunForImage
+    ? `${loadedRunForImage.settings.checkpoint?.label || 'Base model'} · seed ${
+        loadedRunForImage.settings.result?.seed ?? '?'
+      }`
+    : null;
+  const loadedRunSettingsMatch = useMemo(() => {
+    if (!loadedRunForImage) return true;
+    const baseline = sampleFromRunDetail(loadedRunForImage);
+    if (!sameSample(baseline, sample)) return false;
+    if ((loadedRunForImage.settings.checkpoint?.path || '') !== checkpointPath) return false;
+    const runTrigger = validTriggerMode(loadedRunForImage.settings.prompt?.trigger_mode);
+    if (runTrigger && runTrigger !== triggerMode) return false;
+    return true;
+  }, [loadedRunForImage, sample, checkpointPath, triggerMode]);
+
+  const baselineSample = useMemo(() => defaultSampleFrom(context), [context]);
+  const baselineCheckpoint = context?.checkpoints[0]?.path || '';
+  const settingsDirtyWithoutLoadedRun =
+    sizeMode !== 'aspect' ||
+    sample.num_inference_steps !== baselineSample.num_inference_steps ||
+    sample.guidance_scale !== baselineSample.guidance_scale ||
+    sample.seed !== baselineSample.seed ||
+    sample.negative_prompt !== baselineSample.negative_prompt ||
+    checkpointPath !== baselineCheckpoint;
+  const hasUnsavedFormEdits = loadedRunForImage
+    ? editedSinceRun || !loadedRunSettingsMatch
+    : promptDiffersFromCaption || settingsDirtyWithoutLoadedRun;
 
   // ---- engine -------------------------------------------------------------
   usePollLoop(
@@ -1040,38 +1132,90 @@ function EvaluatePageInner() {
     setTab('activity');
   };
 
-  const loadRunSettings = async (run: EvaluationRunSummary) => {
-    let detail = selectedRunDetail;
-    if (!detail || detail.settings.run_id !== run.id) {
-      detail = await apiClient
-        .get('/api/evaluate/runs', { params: { job: jobId, run: run.id } })
-        .then(response => response.data as FullEvaluationRun)
-        .catch(() => null as any);
+  const fetchRunDetail = async (run: EvaluationRunSummary): Promise<FullEvaluationRun | null> => {
+    if (selectedRunDetail?.settings.run_id === run.id) return selectedRunDetail;
+    return apiClient
+      .get('/api/evaluate/runs', { params: { job: jobId, run: run.id } })
+      .then(response => response.data as FullEvaluationRun)
+      .catch(() => null);
+  };
+
+  const applyRunDetail = (
+    detail: FullEvaluationRun,
+    run: EvaluationRunSummary,
+    { switchTab = false }: { switchTab?: boolean } = {},
+  ) => {
+    const imagePath = detail.settings.source?.image_path || run.source_image_path || selectedPath || '';
+    const runPrompt = detail.prompt;
+    const runSourcePrompt = detail.sourcePrompt;
+    if (imagePath && (imagePath !== selectedPath || lastCaptionImageRef.current !== imagePath)) {
+      pendingHydrationRef.current = {
+        imagePath,
+        prompt: runPrompt,
+        sourcePrompt: runSourcePrompt,
+      };
     }
+    if (imagePath && imagePath !== selectedPath) setSelectedPath(imagePath);
+
+    setPrompt(runPrompt);
+    setSourcePrompt(runSourcePrompt);
+    let runCheckpoint = detail.settings.checkpoint?.path || '';
+    if (runCheckpoint && context && !context.checkpoints.some(checkpoint => checkpoint.path === runCheckpoint)) {
+      runCheckpoint = '';
+      setNotice(`The checkpoint for ${run.checkpoint_label} is no longer available; using the base model.`);
+    }
+    setCheckpointPath(runCheckpoint);
+    const runTrigger = validTriggerMode(detail.settings.prompt?.trigger_mode);
+    if (runTrigger) setTriggerMode(runTrigger);
+    setSizeMode('custom');
+    setSample(sampleFromRunDetail(detail, run));
+    setLoadedRun(detail);
+    setSelectedRunId(run.id);
+    if (switchTab) setTab('run');
+  };
+
+  const selectRun = async (
+    run: EvaluationRunSummary,
+    { switchTab = false, switchToImage = false, skipConfirm = false }: {
+      switchTab?: boolean;
+      switchToImage?: boolean;
+      skipConfirm?: boolean;
+    } = {},
+  ) => {
+    const detail = await fetchRunDetail(run);
     if (!detail) {
       setError('Could not load that run.');
       return;
     }
-    const runSample = detail.settings.sample || {};
-    setPrompt(detail.prompt);
-    setSourcePrompt(detail.sourcePrompt);
-    setCheckpointPath(detail.settings.checkpoint?.path || '');
-    if (detail.settings.prompt?.trigger_mode === 'aitk' || detail.settings.prompt?.trigger_mode === 'tokens' || detail.settings.prompt?.trigger_mode === 'off') {
-      setTriggerMode(detail.settings.prompt.trigger_mode);
+    const targetImage = detail.settings.source?.image_path || run.source_image_path;
+    if (switchToImage && targetImage && targetImage !== selectedPath) {
+      setQuery('');
+      if (context) {
+        setSelectedDatasets(
+          context.datasets
+            .filter(dataset => !dataset.outside_root && dataset.exists)
+            .map(dataset => dataset.name),
+        );
+      }
     }
-    setSizeMode('custom');
-    setSample({
-      width: typeof runSample.width === 'number' ? runSample.width : run.width || 1024,
-      height: typeof runSample.height === 'number' ? runSample.height : run.height || 1024,
-      num_inference_steps:
-        typeof runSample.num_inference_steps === 'number' ? runSample.num_inference_steps : run.steps || 30,
-      guidance_scale: typeof runSample.guidance_scale === 'number' ? runSample.guidance_scale : 4,
-      seed: typeof runSample.seed === 'number' ? runSample.seed : run.seed ?? -1,
-      negative_prompt: typeof runSample.negative_prompt === 'string' ? runSample.negative_prompt : '',
+    const alreadyLoaded = selectedRunId === run.id && loadedRunForImage?.settings.run_id === run.id;
+    const apply = () => applyRunDetail(detail, run, { switchTab });
+    if (skipConfirm || alreadyLoaded || !hasUnsavedFormEdits) {
+      apply();
+      return;
+    }
+    openConfirm({
+      title: 'Replace current prompt and settings?',
+      message:
+        'The editor has changes that are not from this run. Loading the run replaces the prompt and sampling settings with the ones used to generate it.',
+      type: 'warning',
+      confirmText: 'Load run',
+      onConfirm: apply,
     });
-    setSelectedRunId(run.id);
-    setTab('run');
-    setNotice('Loaded the run settings into the form.');
+  };
+
+  const loadRunSettings = (run: EvaluationRunSummary) => {
+    void selectRun(run, { switchTab: true, skipConfirm: true });
   };
 
   // ---- promote / delete ---------------------------------------------------
@@ -1422,7 +1566,7 @@ function EvaluatePageInner() {
                       <button
                         key={run.id}
                         type="button"
-                        onClick={() => setSelectedRunId(run.id)}
+                        onClick={() => void selectRun(run)}
                         title={`${run.checkpoint_label} · ${run.prompt_preview}${
                           run.seconds != null ? ` · ${run.seconds.toFixed(1)}s` : ''
                         }`}
@@ -1481,6 +1625,9 @@ function EvaluatePageInner() {
                   prompt={prompt}
                   onPromptChange={setPrompt}
                   promptModified={promptModified}
+                  editedSinceRun={editedSinceRun}
+                  loadedRunLabel={loadedRunLabel}
+                  settingsDirtySinceRun={!!loadedRunForImage && !loadedRunSettingsMatch}
                   onResetPrompt={() => setPrompt(caption)}
                   targetWidth={targetWidth}
                   targetHeight={targetHeight}
@@ -1516,7 +1663,7 @@ function EvaluatePageInner() {
                 <RunHistory
                   runs={imageRuns}
                   selectedRunId={selectedRunId}
-                  onSelect={run => setSelectedRunId(run.id)}
+                  onSelect={run => void selectRun(run, { switchTab: true })}
                   onLoadSettings={loadRunSettings}
                   onRepeat={openBatchForRun}
                   onPromote={openPromote}
@@ -1554,14 +1701,14 @@ function EvaluatePageInner() {
                   }
                   onRetry={retryQueueItem}
                   onSelectRun={(runId, imagePath) => {
-                    setQuery('');
-                    if (context) {
-                      setSelectedDatasets(
-                        context.datasets
-                          .filter(dataset => !dataset.outside_root && dataset.exists)
-                          .map(dataset => dataset.name),
-                      );
+                    const run =
+                      runs.find(entry => entry.id === runId) ||
+                      recentRuns.find(entry => entry.id === runId);
+                    if (run) {
+                      void selectRun(run, { switchToImage: true, switchTab: true });
+                      return;
                     }
+                    setQuery('');
                     setSelectedPath(imagePath);
                     setSelectedRunId(runId);
                     setTab('history');

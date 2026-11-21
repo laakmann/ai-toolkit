@@ -60,7 +60,9 @@ Evaluation outputs are intentionally outside the dataset:
 
 `prompt.txt` is the exact prompt sent to the engine. `settings.json` holds everything else separately: source image, checkpoint step, model and LoRAs, size, steps, guidance, seed, resolved result dimensions, generation time, trigger mode/word, hashes, the parent run for a repeated modified prompt, and any dataset promotions. Base-model contexts use the same layout under their own `<name>__<id>` folder.
 
-Results survive restarts and are loaded from the server, not from browser memory. The history strip under the comparison selects older runs; **Use settings** loads one back into the form.
+Results survive restarts and are loaded from the server, not from browser memory. Selecting a run from the history strip, the History panel, or Activity → Recently completed also loads the prompt and sampling settings that produced it. **Use settings** re-applies a run after you have edited the form.
+
+The prompt panel marks the state explicitly: **caption** means the text still matches the target image, **modified from caption** means it differs, and **edited since run** means it has been changed again after loading a historical run. The panel gets an amber border while dirty, and a **loaded from run** chip names the checkpoint and seed. Selecting another run asks before replacing prompt/settings that are not part of the currently loaded run.
 
 ## Comparison
 
