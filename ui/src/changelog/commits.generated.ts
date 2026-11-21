@@ -5,12 +5,14 @@ import type { ChangelogCommit, ChangelogRange } from './types';
 export const CHANGELOG_BASE: ChangelogRange = {
   baseCommit: "4a7f28532ed6fe81d9f8c00718878bb3b8739015",
   baseVersion: "0.13.42",
-  headCommit: "01d2e41a402924d3c7120c8002f779bdb2bacaa1",
+  headCommit: "a72328f1ab87a9e5b9ab1b4c07ccd1f342e5317c",
   branch: "test",
   generatedAt: "2026-11-21",
 };
 
 export const CHANGELOG_COMMITS: ChangelogCommit[] = [
+  { hash: "a72328f1ab87a9e5b9ab1b4c07ccd1f342e5317c", shortHash: "a72328f1", date: "2026-11-21", type: "fix", scope: "evaluate", subject: "keep the history tab open when hydrating a run" },
+  { hash: "e2dcde47386dfd3e980ab97defd882a088dbe5fb", shortHash: "e2dcde47", date: "2026-11-21", type: "chore", scope: "changelog", subject: "note evaluation result prompt hydration" },
   { hash: "01d2e41a402924d3c7120c8002f779bdb2bacaa1", shortHash: "01d2e41a", date: "2026-11-21", type: "feat", scope: "evaluate", subject: "load a selected run into the prompt and settings form" },
   { hash: "e832d14ff4461187b3e9f271f02a47c3e3005844", shortHash: "e832d14f", date: "2026-11-21", type: "chore", scope: "changelog", subject: "include the evaluate queue startup fix" },
   { hash: "3cb7bf0d4d5e9f031aa261e4657bf40c7b06cc5b", shortHash: "3cb7bf0d", date: "2026-11-21", type: "fix", scope: "evaluate", subject: "start a queued run when the engine becomes ready" },

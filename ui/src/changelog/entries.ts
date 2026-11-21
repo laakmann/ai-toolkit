@@ -17,7 +17,7 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
     date: '2026-11-21',
     kind: 'improvement',
     area: 'ui',
-    commits: ['01d2e41a'],
+    commits: ['01d2e41a', 'a72328f1'],
     where: [
       { label: 'Evaluate → history strip / History', href: '/evaluate' },
       { label: 'Documents → Evaluating checkpoints', href: '/docs?a=evaluate' },
