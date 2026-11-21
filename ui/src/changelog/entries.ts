@@ -21,7 +21,7 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
     date: '2026-11-21',
     kind: 'feature',
     area: 'ui',
-    commits: ['92de866f'],
+    commits: ['92de866f', '70c9ef6b'],
     where: [
       { label: 'Evaluate', href: '/evaluate' },
       { label: 'Datasets → ⋯ → Evaluate dataset', href: '/datasets' },

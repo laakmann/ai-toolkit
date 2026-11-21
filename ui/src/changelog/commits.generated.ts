@@ -5,12 +5,14 @@ import type { ChangelogCommit, ChangelogRange } from './types';
 export const CHANGELOG_BASE: ChangelogRange = {
   baseCommit: "4a7f28532ed6fe81d9f8c00718878bb3b8739015",
   baseVersion: "0.13.42",
-  headCommit: "92de866f2e84d860a2416d9b7415230e79583044",
+  headCommit: "70c9ef6ba4de65f5318de8160b665adf051ebf34",
   branch: "test",
   generatedAt: "2026-11-21",
 };
 
 export const CHANGELOG_COMMITS: ChangelogCommit[] = [
+  { hash: "70c9ef6ba4de65f5318de8160b665adf051ebf34", shortHash: "70c9ef6b", date: "2026-11-21", type: "fix", scope: "evaluate", subject: "batch base-model contexts and initial selection" },
+  { hash: "ce80d4d71d0f3ab77e201a9bb902043863e18c90", shortHash: "ce80d4d7", date: "2026-11-21", type: "chore", scope: "changelog", subject: "note evaluate queue, contexts, and triggers" },
   { hash: "92de866f2e84d860a2416d9b7415230e79583044", shortHash: "92de866f", date: "2026-11-21", type: "feat", scope: "evaluate", subject: "queue variations, dataset contexts, and AITK triggers" },
   { hash: "d83a53b388325eccce71c3ae96f50196c92784b5", shortHash: "d83a53b3", date: "2026-11-21", type: "chore", scope: "changelog", subject: "include the evaluation notice fix" },
   { hash: "3a6e16dcb795e3a86b1b8afa768e7ea3da54bc31", shortHash: "3a6e16dc", date: "2026-11-21", type: "fix", scope: "evaluate", subject: "avoid stacking notices over errors" },
