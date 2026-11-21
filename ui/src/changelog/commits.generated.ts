@@ -5,12 +5,15 @@ import type { ChangelogCommit, ChangelogRange } from './types';
 export const CHANGELOG_BASE: ChangelogRange = {
   baseCommit: "4a7f28532ed6fe81d9f8c00718878bb3b8739015",
   baseVersion: "0.13.42",
-  headCommit: "321486b8214def9a2c786a3b3121ba9645184b72",
+  headCommit: "883c423679d1af43eff4a7e10374341c02da8c7b",
   branch: "test",
   generatedAt: "2026-11-20",
 };
 
 export const CHANGELOG_COMMITS: ChangelogCommit[] = [
+  { hash: "883c423679d1af43eff4a7e10374341c02da8c7b", shortHash: "883c4236", date: "2026-11-20", type: "fix", scope: "ui", subject: "show dataset setting changes in job history" },
+  { hash: "d38ca34758b8b184f4e84509bbf0a5600b774c7a", shortHash: "d38ca347", date: "2026-11-20", type: "docs", scope: "ui", subject: "explain the optimizer options and their tradeoffs" },
+  { hash: "681b0f5f0e542de1506112f736de007e27df4d14", shortHash: "681b0f5f", date: "2026-11-20", type: "chore", scope: "changelog", subject: "note the sample slot and preview release" },
   { hash: "321486b8214def9a2c786a3b3121ba9645184b72", shortHash: "321486b8", date: "2026-11-20", type: "feat", scope: "sampling", subject: "stable sample slots, historical labels, and prompt preview" },
   { hash: "35774bd524c31ebf7c9403110cc2dc77e9ac1558", shortHash: "35774bd5", date: "2026-11-19", type: "docs", scope: "ui", subject: "note the allocation flush in the Low VRAM help" },
   { hash: "593b07fea467ac6aad1c18581de370758721347d", shortHash: "593b07fe", date: "2026-11-19", type: "chore", scope: "changelog", subject: "note the EMA copy release" },
