@@ -688,7 +688,7 @@ function EvaluatePageInner() {
         image: selectedImage,
         prompt,
         sourcePrompt: caption,
-        sample,
+        sample: { ...sample, width: generatedSize.width, height: generatedSize.height },
         checkpoint: currentCheckpoint,
         parentRunId: null,
         promptModified,
@@ -829,7 +829,7 @@ function EvaluatePageInner() {
     setBatchImages([selectedImage]);
     setBatchTitle('Queue this image');
     setBatchPrompt(prompt);
-    setBatchSample(sample);
+    setBatchSample({ ...sample, width: generatedSize.width, height: generatedSize.height });
     setBatchInitialCheckpoints(checkpointPath ? [checkpointPath] : []);
     setBatchParentRunId(null);
     setBatchPromptMode('current');

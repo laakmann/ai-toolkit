@@ -252,7 +252,7 @@ export default function RunControls({
         <button
           type="button"
           onClick={onQueue}
-          disabled={!hasImage || running || !ready}
+          disabled={!hasImage || running || !ready || !!reason}
           className="px-2.5 py-2 rounded-md text-xs bg-gray-800 hover:bg-gray-700 text-gray-200 disabled:opacity-40"
           title="Queue this image against one or more checkpoints"
         >
