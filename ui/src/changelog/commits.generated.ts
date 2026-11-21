@@ -5,12 +5,14 @@ import type { ChangelogCommit, ChangelogRange } from './types';
 export const CHANGELOG_BASE: ChangelogRange = {
   baseCommit: "4a7f28532ed6fe81d9f8c00718878bb3b8739015",
   baseVersion: "0.13.42",
-  headCommit: "70c9ef6ba4de65f5318de8160b665adf051ebf34",
+  headCommit: "3cb7bf0d4d5e9f031aa261e4657bf40c7b06cc5b",
   branch: "test",
   generatedAt: "2026-11-21",
 };
 
 export const CHANGELOG_COMMITS: ChangelogCommit[] = [
+  { hash: "3cb7bf0d4d5e9f031aa261e4657bf40c7b06cc5b", shortHash: "3cb7bf0d", date: "2026-11-21", type: "fix", scope: "evaluate", subject: "start a queued run when the engine becomes ready" },
+  { hash: "726e956eadcd1dfbe8a246e03233fb7a0a0a8002", shortHash: "726e956e", date: "2026-11-21", type: "chore", scope: "changelog", subject: "include the evaluate base-model batch fix" },
   { hash: "70c9ef6ba4de65f5318de8160b665adf051ebf34", shortHash: "70c9ef6b", date: "2026-11-21", type: "fix", scope: "evaluate", subject: "batch base-model contexts and initial selection" },
   { hash: "ce80d4d71d0f3ab77e201a9bb902043863e18c90", shortHash: "ce80d4d7", date: "2026-11-21", type: "chore", scope: "changelog", subject: "note evaluate queue, contexts, and triggers" },
   { hash: "92de866f2e84d860a2416d9b7415230e79583044", shortHash: "92de866f", date: "2026-11-21", type: "feat", scope: "evaluate", subject: "queue variations, dataset contexts, and AITK triggers" },
