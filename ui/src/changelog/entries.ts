@@ -4,6 +4,31 @@ export const CHANGELOG_REPO_URL = 'https://github.com/laakmann/ai-toolkit';
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    id: 'dataset-evaluation-workspace',
+    title: 'Evaluate checkpoints against the images a job was trained on',
+    summary:
+      'A new Evaluate workspace browses a training job\'s dataset, searches captions and filenames, uses each image\'s caption and aspect ratio as a generation prompt, and saves every result outside the dataset with the prompt and request settings stored separately. Results can be compared side by side, queued across checkpoints, and copied into a synthetic dataset.',
+    bullets: [
+      'Pick a training job to load its model config, datasets, caption extension, base LoRA, and checkpoints. Checkpoints are labelled by step (`Step 4,000`) instead of the full filename.',
+      'The image browser shows tested/untested status, run counts, last-evaluated dates, and a **modified** marker. Search matches prompt/caption text and filenames; Ideogram JSON is flattened to its descriptions for search.',
+      'Generation defaults to **Match aspect at ~1 MP**, with exact-target and custom modes. The target and generated sizes/aspect ratios are shown before generating.',
+      'Every result is stored under `DATA_ROOT/evaluations/<job>__<id>/runs/<run>/` as `image`, `prompt.txt`, and `settings.json` (plus `source-prompt.txt` for modified prompts). Results survive restarts and can be revisited from history.',
+      'Compare target and result **side by side**, with an **overlay** divider, or open either pane in a full-resolution zoom/pan viewer.',
+      'The batch queue runs one image across several checkpoints, or several images across one checkpoint, using each caption or the current prompt. It persists in the browser, saves each run as it finishes, and marks interrupted rows for retry.',
+      'A historical run can be repeated against new checkpoints, preserving its modified prompt and settings.',
+      'The **Caption** tab opens the existing Ideogram caption/box editor only when requested, writes dataset captions explicitly, and offers **Use as prompt** separately. Completed runs can be copied into a synthetic dataset with their prompt as the caption.',
+      'Generate\'s LoRA list now shows `job · Step N` rather than an unreadable filename, with the full path still in the tooltip.',
+    ],
+    date: '2026-11-21',
+    kind: 'feature',
+    area: 'ui',
+    commits: ['7049c998'],
+    where: [
+      { label: 'Evaluate', href: '/evaluate' },
+      { label: 'Documents → Evaluating checkpoints', href: '/docs?a=evaluate' },
+    ],
+  },
+  {
     id: 'generate-result-settings-reuse',
     title: 'A finished Generate result can put its prompt and settings back in the form',
     summary:
