@@ -1663,7 +1663,7 @@ function EvaluatePageInner() {
                 <RunHistory
                   runs={imageRuns}
                   selectedRunId={selectedRunId}
-                  onSelect={run => void selectRun(run, { switchTab: true })}
+                  onSelect={run => void selectRun(run)}
                   onLoadSettings={loadRunSettings}
                   onRepeat={openBatchForRun}
                   onPromote={openPromote}
