@@ -54,9 +54,11 @@ test('preview payload copies the model and drops training-only LoRAs', () => {
 
   assert.equal(payload.model.arch, 'zimage');
   assert.equal(payload.model.assistant_lora_path, undefined);
-  assert.equal(payload.model.unconditional_lora_path, undefined);
   assert.equal(payload.model.inference_lora_path, undefined);
   assert.equal(payload.model.lora_path, undefined);
+  // Ideogram 4 keeps this LoRA on for the negative CFG pass while sampling, so
+  // the preview must load it too or its guidance baseline differs.
+  assert.equal(payload.model.unconditional_lora_path, '/models/uncond.safetensors');
   assert.equal(payload.model.low_vram, true);
   assert.deepEqual(payload.model.loras, [
     { path: '/outputs/job/job_000000500.safetensors', strength: 1 },

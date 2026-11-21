@@ -52,12 +52,16 @@ export interface PreviewSupport {
   warnings: string[];
 }
 
-// The training adapter (e.g. Z-Image Turbo's de-distill LoRA), the unconditional
-// LoRA, and inference-only helper LoRAs must not load for a preview. The
-// selected checkpoint is passed explicitly instead.
+// The training adapter (e.g. Z-Image Turbo's de-distill LoRA) and inference-only
+// helper LoRAs must not load for a preview. The selected checkpoint is passed
+// explicitly instead.
+//
+// `unconditional_lora_path` is deliberately kept: on Ideogram 4 the trainer
+// switches that LoRA on for the negative CFG pass of every sample
+// (ideogram4/src/pipeline.py), so dropping it changes the guidance baseline and
+// makes previews look worse than the samples they are compared against.
 export const TRAINING_ONLY_MODEL_KEYS = [
   'assistant_lora_path',
-  'unconditional_lora_path',
   'inference_lora_path',
   'lora_path',
 ] as const;

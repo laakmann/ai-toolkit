@@ -51,6 +51,7 @@ The Preview button on a row starts (or reuses) the resident inference engine on 
 What it can and cannot do:
 
 - **Latest saved checkpoint by default.** A running job's in-flight weights are not readable; pick an earlier `.safetensors` from the dropdown or **Base model (no checkpoint)**.
+- **Sampling-time LoRAs are included.** The preview loads the job's unconditional CFG LoRA (Ideogram 4) alongside the checkpoint, because the trainer keeps it on for the negative pass of every sample. Other training-only adapters, such as Z-Image Turbo's de-distill LoRA, stay off as they are during sampling.
 - **LoRA-style jobs only.** A full fine-tune saves a full model, and an adapter/embedding-only run saves weights the engine does not load. Those jobs show an explanation and link to the Generate page.
 - **Approximate, not byte-identical.** The job's sampler is requested where the architecture supports it, but a preview is an inference render, not a replay of the trainer's RNG state.
 - **Never beside a trainer on the same GPU.** The engine joins that GPU's queue, so it starts after training releases the GPU. Pick a free GPU to preview immediately.

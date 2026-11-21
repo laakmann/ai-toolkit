@@ -410,9 +410,12 @@ Payload rules:
 - Copy model fields from `config.process[0].model`.
 - Drop training-only keys:
   - `assistant_lora_path`
-  - `unconditional_lora_path`
   - `inference_lora_path`
   - `lora_path` unless intentionally supported.
+- Keep `unconditional_lora_path`. On Ideogram 4 it is not training-only: the
+  pipeline switches it on for the negative CFG pass of every training sample,
+  so a preview without it uses a different guidance baseline and is not
+  comparable to the samples it is shown next to.
 - Use `network.pretrained_lora_path` as a base LoRA when the user selects “Base model (no checkpoint)” and the training starts from it.
 - Add the selected checkpoint under `loras` with strength from `sample.network_multiplier` (default `1.0`).
 - Copy sample fields: width, height, seed, neg, guidance_scale, sample_steps, sigmas, network_multiplier, num_frames, fps, duration, ctrl images.
