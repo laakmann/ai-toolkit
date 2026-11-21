@@ -7,16 +7,20 @@ order: 45
 
 The **Evaluate** tab answers a different question from the training samples: *how does this checkpoint interpret this image's prompt and aspect ratio?* It browses the images a job was trained on, uses their captions as prompts, and saves each generated result with its full request.
 
-## Pick a job, not a loose file
+## Pick a job, a dataset, or just the base model
 
-Choose a training job at the top. The page reads that job's config and derives:
+Choose a training job at the top, or open **Datasets** to browse dataset-first. The dataset browser lists each dataset with the training jobs that used it and any saved base-model contexts.
+
+For a training job the page reads its config and derives:
 
 - the base model and quantization,
-- the job's datasets and caption extension,
+- the job's datasets, caption extension, and dataset-level trigger words,
 - the saved checkpoints, labelled by step (`Step 4,000`), not by filename,
 - the base LoRA, if the job started from one.
 
-The checkpoint selector is separate from the job selector, so comparing `Step 2,000` against `Step 4,000` is one dropdown change. Batch mode can select several checkpoints at once.
+A dataset with no job can still be evaluated against a base model. Pick an architecture and optional base-model path, and Evaluate creates a saved **dataset + base-model context** under `DATA_ROOT/evaluations/<name>__<id>/`. That context behaves like a job: it keeps its own results, reopens from the context selector, and never enters the training queue or Jobs table. Delete it from the Datasets browser when you no longer need it.
+
+The checkpoint selector is separate from the context selector, so comparing `Step 2,000` against `Step 4,000` is one dropdown change. Batch mode can select several checkpoints at once. For a job context, **Edit job** opens `/jobs/new?id=…` in a new tab; the base-model context links to its dataset instead.
 
 ## Search and tested status
 
@@ -30,11 +34,15 @@ Each card shows:
 
 Filters cover **All**, **Untested**, **Tested**, and **Modified**. The default sort is last evaluated, followed by never-tested images. The caption index is cached for a minute; **Refresh** rebuilds it immediately.
 
-## Prompt and size
+## Prompt, trigger, and size
 
 The prompt starts as the image's caption. **Reset** restores it; editing it marks the run **modified** instead of silently pretending it is still the caption.
 
-Size defaults to **Match aspect at ~1 MP**. The target's aspect ratio is preserved, which matters because composition prompts are interpreted differently at 3:2 and 1:1, while keeping generation fast. **Exact** uses the target's own dimensions rounded down to the model's required multiple. Ideogram 4 rounds to 16, so a 1535×1023 target becomes 1520×1008.
+When the job or dataset has a trigger word, the prompt panel shows a trigger mode. **AITK (add if missing)** matches the trainer's non-regularization captions: it replaces `[name]` / `[trigger]`, then prepends the trigger if the prompt does not already contain it. **Tokens only** keeps the old replacement-only behavior, and **Off** sends the prompt exactly as written. Dataset-level triggers win over the job-level trigger. The trigger mode and word are saved with the run.
+
+Size defaults to **Aspect** at **1 megapixel**. The megapixel field accepts values such as `2` or `4`, with quick presets, and keeps the target aspect ratio while staying near that pixel area. The generated size is rounded to the model's bucket multiple: 16 for Ideogram 4 and most models, 32 for architectures such as Anima, Chroma, Qwen-Image, Nucleus, LTX2, and Wan2.2-5B. The panel shows the target and generated ratio using the same format, plus a small warning if rounding had to adjust the ratio.
+
+**Exact** uses the target's own dimensions rounded down to that model multiple — for example, a 1535×1023 target becomes 1520×1008 on Ideogram 4. Editing width or height switches to **Custom**; **Reset to target aspect** returns to the aspect-preserving mode.
 
 Steps, guidance, negative prompt, and seed come from the job's sample config, and can be overridden. A seed of `-1` is resolved by the engine and saved with the result.
 
@@ -50,7 +58,7 @@ Evaluation outputs are intentionally outside the dataset:
   settings.json
 ```
 
-`prompt.txt` is the exact prompt sent to the engine. `settings.json` holds everything else separately: source image, checkpoint step, model and LoRAs, size, steps, guidance, seed, resolved result dimensions, hashes, the parent run for a repeated modified prompt, and any dataset promotions.
+`prompt.txt` is the exact prompt sent to the engine. `settings.json` holds everything else separately: source image, checkpoint step, model and LoRAs, size, steps, guidance, seed, resolved result dimensions, generation time, trigger mode/word, hashes, the parent run for a repeated modified prompt, and any dataset promotions. Base-model contexts use the same layout under their own `<name>__<id>` folder.
 
 Results survive restarts and are loaded from the server, not from browser memory. The history strip under the comparison selects older runs; **Use settings** loads one back into the form.
 
@@ -63,17 +71,21 @@ Results survive restarts and are loaded from the server, not from browser memory
 
 If the target caption is Ideogram JSON, its bounding boxes can be shown over the target. The **Caption** tab is a separate mode: it shows the dataset caption and opens the existing box editor only when you choose **Edit caption & boxes**. Saving there writes the dataset caption; it does not silently change the run prompt. **Use as prompt** is the explicit hand-off.
 
-## Batches
+## Generate, queue, and activity
 
-Queue runs from the current image or from checked images in the browser:
+Clicking **Generate** adds the current image, prompt, checkpoint, and size to the queue. If the queue is idle it starts immediately; if a run is active, the new item is appended and the form stays editable so you can queue prompt variations while the current image finishes. The queue also accepts runs from checked images in the browser:
 
 - one image × several checkpoints,
 - several images × one checkpoint,
-- each image using its own caption, or all images using the current prompt.
+- each image using its own caption or trigger, or all images using the current prompt.
 
-The queue is stored in the browser. Runs execute one at a time and are saved as they finish, so a closed tab pauses the queue rather than losing completed results. On return, a row that was mid-run is marked **interrupted** and can be retried. **Pause** stops after the current run.
+The **Activity** tab in the right sidebar is job/context-wide and does not depend on the selected image. It shows the queue with per-item step progress and generation time, plus the most recently completed runs for the whole context. A small dot on the Activity tab and counts on the queue/recent sections indicate new items or unread completions.
+
+The queue is stored in the browser. Runs execute one at a time and are saved as they finish, so a closed tab pauses the queue rather than losing completed results. On return, a row that was mid-run is marked **interrupted** and can be retried. **Pause** stops after the current run, and **Cancel current** stops the active item without clearing the rest.
 
 The **Repeat** action on a historical run opens the same queue with that run's prompt and settings, which is how a modified prompt is tested against a new checkpoint without retyping it.
+
+Every completed run reports the engine's generation time in seconds. The engine measures around the sampling call, so this excludes the first-run model load/startup time. Timing appears on image-browser cards, run history, the image strip, the comparison header, and Generate's result history.
 
 ## Using results as synthetic data
 

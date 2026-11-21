@@ -73,6 +73,7 @@ export default function RunHistory({
                     : ''}
                   seed {run.seed ?? '?'}
                   {run.steps ? ` · ${run.steps} steps` : ''}
+                  {run.seconds != null ? ` · ${run.seconds.toFixed(1)}s` : ''}
                 </div>
                 <div className="truncate text-[10px] text-gray-600" title={run.prompt_preview}>
                   {run.prompt_preview || '(empty prompt)'}

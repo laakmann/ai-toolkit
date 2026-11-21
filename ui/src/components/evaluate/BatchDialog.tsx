@@ -4,9 +4,10 @@ import { useEffect, useMemo, useState } from 'react';
 import { Loader2 } from 'lucide-react';
 import { Modal } from '@/components/Modal';
 import { apiClient } from '@/utils/api';
-import { exactSizeForTarget, promptPair, sizeForAspect } from '@/helpers/evaluation';
+import { MEGAPIXEL, exactSizeForTarget, promptPair, sizeForAspect } from '@/helpers/evaluation';
 import type { CheckpointChoice } from '@/helpers/previewJob';
-import type { EvalQueueItem, EvaluationImage, EvalSampleSettings } from './types';
+import { NumberInput } from '@/components/formInputs';
+import type { EvalQueueItem, EvaluationImage, EvalSampleSettings, TriggerMode } from './types';
 
 export type BatchPromptMode = 'current' | 'caption';
 export type BatchSizeMode = 'current' | 'aspect' | 'exact';
@@ -23,6 +24,10 @@ interface Props {
   parentRunId?: string | null;
   defaultPromptMode?: BatchPromptMode;
   defaultSizeMode?: BatchSizeMode;
+  megapixels?: number;
+  sizeMultiple?: number;
+  triggerWord?: string | null;
+  triggerMode?: TriggerMode;
   onQueue: (items: EvalQueueItem[]) => void;
 }
 
@@ -30,12 +35,14 @@ const sizeForImage = (
   image: EvaluationImage,
   sample: EvalSampleSettings,
   mode: BatchSizeMode,
+  megapixels: number,
+  multiple: number,
 ): { width: number; height: number } => {
   if (mode === 'current') return { width: sample.width, height: sample.height };
   if (!image.width || !image.height) return { width: sample.width, height: sample.height };
   return mode === 'exact'
-    ? exactSizeForTarget(image.width, image.height)
-    : sizeForAspect(image.width, image.height);
+    ? exactSizeForTarget(image.width, image.height, multiple)
+    : sizeForAspect(image.width, image.height, { area: megapixels * MEGAPIXEL, multiple });
 };
 
 export default function BatchDialog({
@@ -50,11 +57,17 @@ export default function BatchDialog({
   parentRunId = null,
   defaultPromptMode = 'current',
   defaultSizeMode = 'current',
+  megapixels = 1,
+  sizeMultiple = 16,
+  triggerWord = null,
+  triggerMode = 'aitk',
   onQueue,
 }: Props) {
   const [checkpointPaths, setCheckpointPaths] = useState<string[]>([]);
   const [promptMode, setPromptMode] = useState<BatchPromptMode>(defaultPromptMode);
   const [sizeMode, setSizeMode] = useState<BatchSizeMode>(defaultSizeMode);
+  const [mp, setMp] = useState(megapixels);
+  const [trigger, setTrigger] = useState<TriggerMode>(triggerMode);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -67,9 +80,11 @@ export default function BatchDialog({
     );
     setPromptMode(images.length > 1 ? defaultPromptMode : 'current');
     setSizeMode(images.length > 1 ? (defaultSizeMode === 'current' ? 'aspect' : defaultSizeMode) : defaultSizeMode);
+    setMp(megapixels);
+    setTrigger(triggerMode);
     setBusy(false);
     setError(null);
-  }, [isOpen, images.length, checkpoints, initialCheckpointPaths, defaultPromptMode, defaultSizeMode]);
+  }, [isOpen, images.length, checkpoints, initialCheckpointPaths, defaultPromptMode, defaultSizeMode, megapixels, triggerMode]);
 
   const selectedCheckpoints = useMemo(
     () => checkpoints.filter(checkpoint => checkpointPaths.includes(checkpoint.path)),
@@ -118,9 +133,11 @@ export default function BatchDialog({
 
       const items: EvalQueueItem[] = [];
       images.forEach((image, imageIndex) => {
-        const size = sizeForImage(image, currentSample, sizeMode);
+        const size = sizeForImage(image, currentSample, sizeMode, mp, sizeMultiple);
+        const rawPrompt = prompts[imageIndex];
+        const itemTrigger = image.trigger_word || triggerWord;
         for (const checkpoint of selectedCheckpoints) {
-          const promptState = promptPair(sourcePrompts[imageIndex], prompts[imageIndex]);
+          const promptState = promptPair(sourcePrompts[imageIndex], rawPrompt);
           items.push({
             id: `${Date.now()}_${imageIndex}_${checkpoint.step ?? 'base'}_${items.length}_${Math.random()
               .toString(36)
@@ -128,7 +145,7 @@ export default function BatchDialog({
             imagePath: image.path,
             imageName: image.filename,
             dataset: image.dataset,
-            prompt: promptState.prompt,
+            prompt: rawPrompt,
             sourcePrompt: promptState.sourcePrompt,
             captionExt: image.caption_ext,
             checkpoint,
@@ -141,6 +158,8 @@ export default function BatchDialog({
             targetHeight: image.height,
             parentRunId,
             promptModified: promptState.modified,
+            triggerWord: itemTrigger,
+            triggerMode: trigger,
             status: 'pending',
           });
         }
@@ -225,12 +244,40 @@ export default function BatchDialog({
               </label>
               <label className="flex items-center gap-2 cursor-pointer">
                 <input type="radio" checked={sizeMode === 'aspect'} onChange={() => setSizeMode('aspect')} />
-                <span>Match each image&apos;s aspect at ~1 MP</span>
+                <span>Match each image&apos;s aspect at the megapixels below</span>
               </label>
               <label className="flex items-center gap-2 cursor-pointer">
                 <input type="radio" checked={sizeMode === 'exact'} onChange={() => setSizeMode('exact')} />
-                <span>Exact target size (rounded to model multiple)</span>
+                <span>Exact target size (rounded to {sizeMultiple}px)</span>
               </label>
+              <div className="flex items-end gap-2 pt-1">
+                <div className="w-24">
+                  <NumberInput
+                    label="Megapixels"
+                    value={mp}
+                    onChange={value => {
+                      setSizeMode('aspect');
+                      setMp(Math.max(0.1, Math.min(16, value ?? 1)));
+                    }}
+                    min={0.1}
+                    max={16}
+                  />
+                </div>
+                {triggerWord && (
+                  <label className="flex flex-1 flex-col gap-0.5">
+                    <span className="text-[10px] text-gray-400">Trigger</span>
+                    <select
+                      value={trigger}
+                      onChange={event => setTrigger(event.target.value as TriggerMode)}
+                      className="bg-gray-900 border border-gray-700 rounded px-1.5 py-1 text-xs text-gray-200"
+                    >
+                      <option value="aitk">AITK (add if missing)</option>
+                      <option value="tokens">Tokens only</option>
+                      <option value="off">Off</option>
+                    </select>
+                  </label>
+                )}
+              </div>
             </div>
           </div>
         </div>

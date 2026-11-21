@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  aspectDrift,
   aspectLabel,
   canonicalPrompt,
   exactSizeForTarget,
@@ -8,15 +9,19 @@ import {
   loraDisplayLabel,
   promptsMatch,
   sizeForAspect,
+  sizeMultipleForArch,
 } from '../ui/src/helpers/evaluation.ts';
 import { captionPreview, flattenCaptionText } from '../ui/src/helpers/captionText.ts';
 
 test('aspect labels reduce common ratios and fall back to a decimal', () => {
   assert.equal(aspectLabel(1536, 1024), '3:2');
+  assert.equal(aspectLabel(1520, 1008), '3:2');
   assert.equal(aspectLabel(1920, 1080), '16:9');
   assert.equal(aspectLabel(1024, 1024), '1:1');
-  assert.equal(aspectLabel(1000, 333), '3.00:1');
+  assert.equal(aspectLabel(1000, 333), '3:1');
+  assert.equal(aspectLabel(1000, 707), '1.41:1');
   assert.equal(aspectLabel(null, 1024), '—');
+  assert.ok(aspectDrift(1536, 1024, 1520, 1008) < 0.01);
 });
 
 test('sizeForAspect keeps the ratio near one megapixel and the model multiple', () => {
@@ -32,6 +37,24 @@ test('sizeForAspect keeps the ratio near one megapixel and the model multiple', 
   assert.equal(tall.height % 16, 0);
 
   assert.deepEqual(sizeForAspect(0, 0), { width: 1024, height: 1024 });
+});
+
+test('sizeForAspect honours the requested megapixels and model multiple', () => {
+  const twoMp = sizeForAspect(1536, 1024, { area: 2_000_000 });
+  assert.equal(twoMp.width % 16, 0);
+  assert.equal(twoMp.height % 16, 0);
+  assert.ok(Math.abs(twoMp.width / twoMp.height - 1.5) < 0.01);
+  assert.ok(Math.abs(twoMp.width * twoMp.height - 2_000_000) < 180_000);
+
+  const multiple32 = sizeForAspect(1536, 1024, { area: 1_000_000, multiple: 32 });
+  assert.equal(multiple32.width % 32, 0);
+  assert.equal(multiple32.height % 32, 0);
+  assert.ok(aspectDrift(1536, 1024, multiple32.width, multiple32.height) < 0.01);
+
+  assert.equal(sizeMultipleForArch('ideogram4'), 16);
+  assert.equal(sizeMultipleForArch('chroma'), 32);
+  assert.equal(sizeMultipleForArch('chroma:radiance'), 32);
+  assert.equal(sizeMultipleForArch('unknown-model'), 16);
 });
 
 test('exact size rounds down to the model divisibility', () => {

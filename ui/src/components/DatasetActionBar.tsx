@@ -1,8 +1,9 @@
 'use client';
 
 import { useState } from 'react';
+import Link from 'next/link';
 import { Menu, MenuButton, MenuItem, MenuItems } from '@headlessui/react';
-import { Cog, Download, Captions } from 'lucide-react';
+import { Cog, Download, Captions, FlaskConical } from 'lucide-react';
 import { LuLoader } from 'react-icons/lu';
 import { apiClient } from '@/utils/api';
 import { encodeFilePathForUrl } from '@/utils/basic';
@@ -69,6 +70,15 @@ export default function DatasetActionBar({ datasetName, className }: DatasetActi
               <Captions className="w-4 h-4" />
               Download Captions
             </div>
+          </MenuItem>
+          <MenuItem>
+            <Link
+              href={`/evaluate?dataset=${encodeURIComponent(datasetName)}`}
+              className="px-4 py-1 hover:bg-gray-800 rounded flex items-center gap-2"
+            >
+              <FlaskConical className="w-4 h-4" />
+              Evaluate dataset
+            </Link>
           </MenuItem>
         </MenuItems>
       </Menu>

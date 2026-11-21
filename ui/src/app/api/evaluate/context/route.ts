@@ -1,20 +1,52 @@
 import { NextResponse } from 'next/server';
 import prisma from '@/server/prisma';
 import { getProcessConfig, previewSupport } from '@/helpers/previewJob';
+import { sizeMultipleForArch } from '@/helpers/evaluation';
 import { getJobCheckpoints, getJobDatasets, parseJobConfig } from '@/server/evaluationContext';
+import { contextDataset, resolveEvaluationRef } from '@/server/evaluationContexts';
 
 export const dynamic = 'force-dynamic';
 
 /**
- * Everything the evaluation page needs for one training job: its model/sample
- * config, the datasets it trained on, and its checkpoint list.
+ * Everything the evaluation page needs for one context. A context is either a
+ * training job or a persisted dataset/base-model stub. Both use the same
+ * response shape so the page and run store do not care which one is active.
  */
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
-  const jobId = searchParams.get('job');
-  if (!jobId) return NextResponse.json({ error: 'job is required' }, { status: 400 });
+  const contextId = searchParams.get('job') || searchParams.get('context');
+  if (!contextId) return NextResponse.json({ error: 'job is required' }, { status: 400 });
 
-  const job = await prisma.job.findUnique({ where: { id: jobId } });
+  const resolved = await resolveEvaluationRef(contextId);
+  if (!resolved) return NextResponse.json({ error: 'Evaluation context not found' }, { status: 404 });
+
+  if (resolved.kind === 'dataset' && resolved.context) {
+    const context = resolved.context;
+    const dataset = await contextDataset(context);
+    const sizeMultiple = sizeMultipleForArch(context.arch);
+    return NextResponse.json({
+      kind: 'dataset',
+      ref: resolved.ref,
+      job: null,
+      dataset,
+      associatedJobs: [],
+      jobConfig: context.jobConfig,
+      support: {
+        supported: !!context.arch,
+        reason: context.arch ? null : 'This context has no model architecture.',
+        warnings: [
+          `Base model evaluation (${context.arch}). Results use the model's default base path and quantization.`,
+        ],
+      },
+      datasets: [dataset],
+      checkpoints: [],
+      baseLora: null,
+      triggerWord: context.trigger_word,
+      sizeMultiple,
+    });
+  }
+
+  const job = await prisma.job.findUnique({ where: { id: contextId } });
   if (!job) return NextResponse.json({ error: 'Job not found' }, { status: 404 });
 
   const jobConfig = parseJobConfig(job.job_config);
@@ -26,7 +58,15 @@ export async function GET(request: Request) {
   delete sample.samples;
   delete sample.prompts;
 
+  const processTrigger =
+    typeof processConfig?.train?.trigger_word === 'string' && processConfig.train.trigger_word.trim() !== ''
+      ? processConfig.train.trigger_word.trim()
+      : null;
+  const triggerWord = datasets.find(dataset => dataset.trigger_word)?.trigger_word || processTrigger;
+
   return NextResponse.json({
+    kind: 'job',
+    ref: resolved.ref,
     job: {
       id: job.id,
       name: job.name,
@@ -34,6 +74,8 @@ export async function GET(request: Request) {
       gpu_ids: job.gpu_ids,
       updated_at: job.updated_at,
     },
+    dataset: null,
+    associatedJobs: [],
     // A trimmed config keeps the payload small while giving the client the
     // exact shape buildPreviewPayload expects.
     jobConfig: {
@@ -55,5 +97,7 @@ export async function GET(request: Request) {
       typeof processConfig?.network?.pretrained_lora_path === 'string'
         ? processConfig.network.pretrained_lora_path
         : null,
+    triggerWord,
+    sizeMultiple: sizeMultipleForArch(processConfig?.model?.arch as string | undefined),
   });
 }

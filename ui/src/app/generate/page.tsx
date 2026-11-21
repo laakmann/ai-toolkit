@@ -118,6 +118,7 @@ const resultSummary = (result: ResultItem): string => {
     `${result.steps ?? sample.num_inference_steps ?? '?'} steps`,
     sample.guidance_scale !== undefined ? `CFG ${sample.guidance_scale}` : null,
     `seed ${result.seed}`,
+    result.seconds != null ? `${result.seconds.toFixed(1)}s` : null,
     loras.length ? `${loras.length} LoRA${loras.length === 1 ? '' : 's'}` : null,
   ]
     .filter(Boolean)
@@ -1048,7 +1049,7 @@ function GeneratePageInner() {
                             setShowPreview(false);
                             setNotice(null);
                           }}
-                          title={`${r.arch} · seed ${r.seed} · ${r.prompt}`}
+                          title={`${r.arch} · seed ${r.seed}${r.seconds != null ? ` · ${r.seconds.toFixed(1)}s` : ''} · ${r.prompt}`}
                           className={`h-16 w-16 rounded-md overflow-hidden border-2 ${isSel ? 'border-blue-500' : 'border-transparent hover:border-gray-600'} bg-gray-800 block`}
                         >
                           {r.kind === 'audio' ? (

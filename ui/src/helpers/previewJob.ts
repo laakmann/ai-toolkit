@@ -119,13 +119,38 @@ export const previewSupport = (jobConfig: unknown): PreviewSupport => {
   return { supported: true, reason: null, warnings };
 };
 
+export type TriggerInjectionMode = 'aitk' | 'tokens' | 'off';
+
 /**
- * Match Python's `inject_trigger_into_prompt(..., add_if_not_present=False)`:
- * replace `[name]` / `[trigger]`, never prepend a missing trigger.
+ * Match Python's `inject_trigger_into_prompt`, with an explicit option for the
+ * trainer's `add_if_not_present` behavior. `addIfNotPresent` is off by default
+ * because Generate and the sample preview historically only replaced tokens.
  */
-export const injectTrigger = (prompt: string, trigger?: string | null): string => {
+export const injectTrigger = (
+  prompt: string,
+  trigger?: string | null,
+  { addIfNotPresent = false }: { addIfNotPresent?: boolean } = {},
+): string => {
   const replacement = trigger ?? '';
-  return prompt.replace(/\[name\]/g, replacement).replace(/\[trigger\]/g, replacement);
+  let output = prompt.replace(/\[name\]/g, replacement).replace(/\[trigger\]/g, replacement);
+  if (addIfNotPresent && replacement.trim() !== '' && !output.includes(replacement)) {
+    output = `${replacement} ${output}`;
+  }
+  return output;
+};
+
+/** The trainer's non-regularization caption behavior: replace tokens, add if absent. */
+export const injectTriggerAitk = (prompt: string, trigger?: string | null): string =>
+  injectTrigger(prompt, trigger, { addIfNotPresent: true });
+
+/** Apply the trigger mode chosen in Evaluate. */
+export const applyTriggerMode = (
+  prompt: string,
+  trigger: string | null | undefined,
+  mode: TriggerInjectionMode,
+): string => {
+  if (mode === 'off') return prompt;
+  return injectTrigger(prompt, trigger, { addIfNotPresent: mode === 'aitk' });
 };
 
 export interface BuildPreviewPayloadInput {
@@ -139,6 +164,10 @@ export interface BuildPreviewPayloadInput {
   checkpointPath?: string | null;
   /** Include `network.pretrained_lora_path`, e.g. when previewing the base model. */
   includeBaseLora?: boolean;
+  /** Override the config's trigger word, e.g. with a dataset-level trigger. */
+  triggerWord?: string | null;
+  /** How to apply the trigger. Defaults to the historical token-only behavior. */
+  triggerMode?: TriggerInjectionMode;
 }
 
 const firstNumber = (...values: Array<number | null | undefined>): number | undefined => {
@@ -159,6 +188,8 @@ export const buildPreviewPayload = ({
   sampleIndex,
   checkpointPath,
   includeBaseLora,
+  triggerWord,
+  triggerMode = 'tokens',
 }: BuildPreviewPayloadInput): PreviewPayload => {
   const processConfig = getProcessConfig(jobConfig);
   if (!processConfig?.model?.arch) {
@@ -204,7 +235,13 @@ export const buildPreviewPayload = ({
       : (firstNumber(sampleConfig.seed) ?? -1));
 
   const payloadSample: Record<string, any> = {
-    prompt: injectTrigger(prompt, processConfig.train?.trigger_word as string | undefined),
+    prompt: applyTriggerMode(
+      prompt,
+      triggerWord !== undefined
+        ? triggerWord
+        : (processConfig.train?.trigger_word as string | undefined),
+      triggerMode,
+    ),
     width: firstNumber(sample.width, sampleConfig.width),
     height: firstNumber(sample.height, sampleConfig.height),
     seed,

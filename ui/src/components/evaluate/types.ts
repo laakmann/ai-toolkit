@@ -1,4 +1,6 @@
-import type { CheckpointChoice } from '@/helpers/previewJob';
+import type { CheckpointChoice, TriggerInjectionMode } from '@/helpers/previewJob';
+
+export type TriggerMode = TriggerInjectionMode;
 
 export interface EvaluationJob {
   id: string;
@@ -12,17 +14,38 @@ export interface EvaluationDataset {
   name: string;
   path: string;
   caption_ext: string;
+  trigger_word?: string | null;
   exists: boolean;
   outside_root: boolean;
 }
 
+export interface EvaluationRef {
+  id: string;
+  name: string;
+}
+
 export interface EvaluationContext {
-  job: EvaluationJob;
+  kind: 'job' | 'dataset';
+  ref: EvaluationRef;
+  /** Null for a dataset/base-model context. */
+  job: EvaluationJob | null;
+  /** The dataset entry for a dataset/base-model context. */
+  dataset: EvaluationDataset | null;
+  associatedJobs?: EvaluationJob[];
   jobConfig: any;
   support: { supported: boolean; reason: string | null; warnings: string[] };
   datasets: EvaluationDataset[];
   checkpoints: CheckpointChoice[];
   baseLora: string | null;
+  triggerWord: string | null;
+  sizeMultiple: number;
+}
+
+export interface EvaluationDatasetSummary {
+  name: string;
+  path: string;
+  jobs: Array<{ id: string; name: string; status: string; updated_at: string }>;
+  contexts: Array<{ id: string; name: string; arch: string; dataset: string; updated_at: string }>;
 }
 
 export interface EvaluationImage {
@@ -35,6 +58,7 @@ export interface EvaluationImage {
   caption_preview: string;
   filename_text: string;
   prompt_text: string;
+  trigger_word?: string | null;
 }
 
 export interface EvaluationPromotion {
@@ -55,6 +79,7 @@ export interface EvaluationRunSummary {
   height: number | null;
   seed: number | null;
   steps: number | null;
+  seconds: number | null;
   prompt_preview: string;
   prompt_modified: boolean;
   parent_run_id: string | null;
@@ -67,6 +92,7 @@ export interface ImageRunStat {
   lastAt: string;
   modified: boolean;
   lastRunId: string;
+  lastSeconds: number | null;
 }
 
 export interface EvaluationRunSettings {
@@ -89,6 +115,8 @@ export interface EvaluationRunSettings {
     modified: boolean;
     parent_run_id: string | null;
     trigger_injected?: boolean;
+    trigger_word?: string | null;
+    trigger_mode?: string | null;
   };
   model: Record<string, any>;
   sample: Record<string, any>;
@@ -128,7 +156,13 @@ export interface EvalQueueItem {
   targetHeight: number | null;
   parentRunId: string | null;
   promptModified: boolean;
+  triggerWord?: string | null;
+  triggerMode?: TriggerMode;
   status: 'pending' | 'running' | 'done' | 'error' | 'cancelled' | 'interrupted';
   runId?: string;
   error?: string;
+  requestId?: string;
+  progress?: { step: number; total: number | null } | null;
+  startedAt?: number;
+  seconds?: number | null;
 }

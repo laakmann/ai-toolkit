@@ -1,10 +1,10 @@
 'use client';
 
-import { Loader2, RotateCcw, Sparkles, Tags } from 'lucide-react';
+import { Ban, Loader2, Pause, RotateCcw, Sparkles, Tags } from 'lucide-react';
 import { NumberInput, TextAreaInput } from '@/components/formInputs';
-import { aspectLabel } from '@/helpers/evaluation';
+import { aspectDrift, aspectLabel } from '@/helpers/evaluation';
 import type { CheckpointChoice } from '@/helpers/previewJob';
-import type { EvalSampleSettings, SizeMode } from './types';
+import type { EvalSampleSettings, SizeMode, TriggerMode } from './types';
 
 interface Props {
   checkpoints: CheckpointChoice[];
@@ -20,11 +20,19 @@ interface Props {
   onSampleChange: (next: Partial<EvalSampleSettings>) => void;
   sizeMode: SizeMode;
   onSizeModeChange: (mode: SizeMode) => void;
+  megapixels: number;
+  onMegapixelsChange: (value: number) => void;
+  sizeMultiple: number;
   generatedSize: { width: number; height: number };
+  triggerWord: string | null;
+  triggerMode: TriggerMode;
+  onTriggerModeChange: (mode: TriggerMode) => void;
   onGenerate: () => void;
   onCancel: () => void;
+  onPause: () => void;
   onQueue: () => void;
   running: boolean;
+  queueRunning: boolean;
   ready: boolean;
   hasImage: boolean;
   warnings: string[];
@@ -69,11 +77,19 @@ export default function RunControls({
   onSampleChange,
   sizeMode,
   onSizeModeChange,
+  megapixels,
+  onMegapixelsChange,
+  sizeMultiple,
   generatedSize,
+  triggerWord,
+  triggerMode,
+  onTriggerModeChange,
   onGenerate,
   onCancel,
+  onPause,
   onQueue,
   running,
+  queueRunning,
   ready,
   hasImage,
   warnings,
@@ -82,19 +98,20 @@ export default function RunControls({
 }: Props) {
   const targetLabel =
     targetWidth && targetHeight ? `${targetWidth}×${targetHeight} · ${aspectLabel(targetWidth, targetHeight)}` : 'unknown';
+  const drift = targetWidth && targetHeight ? aspectDrift(targetWidth, targetHeight, generatedSize.width, generatedSize.height) : 0;
 
   return (
     <div className="space-y-2">
       <div className="rounded-lg border border-gray-800 bg-gray-900/50 p-2 space-y-2">
         <div className="flex items-center justify-between gap-2">
           <span className="text-[11px] font-semibold uppercase tracking-wide text-gray-400">Checkpoint</span>
-          {checkpoints.length === 0 && <span className="text-[10px] text-amber-300">none saved</span>}
+          {checkpoints.length === 0 && <span className="text-[10px] text-amber-300">base model</span>}
         </div>
         <select
           value={checkpointPath}
           onChange={event => onCheckpointChange(event.target.value)}
-          disabled={running || checkpoints.length === 0}
-          className="w-full bg-gray-950 border border-gray-700 rounded px-2 py-1.5 text-xs text-gray-100 outline-none focus:border-blue-500"
+          disabled={checkpoints.length === 0}
+          className="w-full bg-gray-950 border border-gray-700 rounded px-2 py-1.5 text-xs text-gray-100 outline-none focus:border-blue-500 disabled:opacity-50"
         >
           <option value="">Base model (no checkpoint)</option>
           {checkpoints.map(checkpoint => (
@@ -119,7 +136,7 @@ export default function RunControls({
           <button
             type="button"
             onClick={onResetPrompt}
-            disabled={!hasImage || running}
+            disabled={!hasImage}
             title="Reset the prompt to the image caption"
             className="text-gray-500 hover:text-gray-200 disabled:opacity-30"
           >
@@ -128,7 +145,7 @@ export default function RunControls({
           <button
             type="button"
             onClick={onEditCaption}
-            disabled={!hasImage || running}
+            disabled={!hasImage}
             title="Edit the dataset caption and Ideogram boxes"
             className="text-gray-500 hover:text-gray-200 disabled:opacity-30"
           >
@@ -139,9 +156,25 @@ export default function RunControls({
           value={prompt}
           onChange={onPromptChange}
           rows={7}
-          disabled={running}
           placeholder="Prompt from the dataset caption"
         />
+        {triggerWord && (
+          <div className="flex items-center gap-2 rounded border border-gray-800 bg-gray-950/60 px-2 py-1">
+            <span className="text-[10px] text-gray-500 flex-1 truncate" title={triggerWord}>
+              trigger <span className="text-gray-300">{triggerWord}</span>
+            </span>
+            <select
+              value={triggerMode}
+              onChange={event => onTriggerModeChange(event.target.value as TriggerMode)}
+              className="bg-gray-900 border border-gray-700 rounded text-[10px] text-gray-200 px-1 py-0.5"
+              title="How the trigger word is applied to the prompt"
+            >
+              <option value="aitk">AITK (add if missing)</option>
+              <option value="tokens">Tokens only</option>
+              <option value="off">Off</option>
+            </select>
+          </div>
+        )}
       </div>
 
       <div className="rounded-lg border border-gray-800 bg-gray-900/50 p-2 space-y-1.5">
@@ -153,8 +186,8 @@ export default function RunControls({
           </span>
         </div>
         <div className="flex gap-1">
-          <ModeButton active={sizeMode === 'aspect'} onClick={() => onSizeModeChange('aspect')} title="Preserve aspect at about one megapixel">
-            Aspect ~1MP
+          <ModeButton active={sizeMode === 'aspect'} onClick={() => onSizeModeChange('aspect')} title="Preserve aspect at the requested megapixels">
+            Aspect
           </ModeButton>
           <ModeButton active={sizeMode === 'exact'} onClick={() => onSizeModeChange('exact')} title="Use the target's own size, rounded down to the model multiple">
             Exact
@@ -162,6 +195,37 @@ export default function RunControls({
           <ModeButton active={sizeMode === 'custom'} onClick={() => onSizeModeChange('custom')}>
             Custom
           </ModeButton>
+        </div>
+        <div className="flex items-end gap-2">
+          <div className="flex-1">
+            <NumberInput
+              label="Megapixels"
+              value={megapixels}
+              onChange={value => onMegapixelsChange(Math.max(0.1, Math.min(16, value ?? 1)))}
+              min={0.1}
+              max={16}
+              disabled={sizeMode !== 'aspect'}
+            />
+          </div>
+          <div className="flex gap-1 pb-1">
+            {[0.5, 1, 2, 4].map(value => (
+              <button
+                key={value}
+                type="button"
+                onClick={() => {
+                  onSizeModeChange('aspect');
+                  onMegapixelsChange(value);
+                }}
+                className={`px-1.5 py-0.5 rounded text-[10px] border ${
+                  sizeMode === 'aspect' && megapixels === value
+                    ? 'bg-blue-950/60 border-blue-700 text-blue-200'
+                    : 'bg-gray-900 border-gray-800 text-gray-500'
+                }`}
+              >
+                {value}
+              </button>
+            ))}
+          </div>
         </div>
         <div className="grid grid-cols-2 gap-2">
           <NumberInput
@@ -173,7 +237,6 @@ export default function RunControls({
             }}
             min={64}
             max={4096}
-            disabled={running}
           />
           <NumberInput
             label="Height"
@@ -184,8 +247,20 @@ export default function RunControls({
             }}
             min={64}
             max={4096}
-            disabled={running}
           />
+        </div>
+        <div className="flex items-center justify-between text-[10px] text-gray-600">
+          <span>Model multiple: {sizeMultiple}px</span>
+          {sizeMode !== 'aspect' && (
+            <button type="button" onClick={() => onSizeModeChange('aspect')} className="text-blue-300 hover:text-blue-200">
+              Reset to target aspect
+            </button>
+          )}
+          {sizeMode === 'aspect' && drift > 0.0075 && (
+            <span className="text-amber-300" title="Closest size allowed by the model multiple">
+              ratio adjusted {(drift * 100).toFixed(1)}%
+            </span>
+          )}
         </div>
       </div>
 
@@ -197,7 +272,6 @@ export default function RunControls({
             onChange={value => onSampleChange({ num_inference_steps: Math.max(1, Math.min(200, value || 1)) })}
             min={1}
             max={200}
-            disabled={running}
           />
           <NumberInput
             label="Guidance"
@@ -205,7 +279,6 @@ export default function RunControls({
             onChange={value => onSampleChange({ guidance_scale: Math.max(1, Math.min(30, value || 1)) })}
             min={1}
             max={30}
-            disabled={running}
           />
           <NumberInput
             label="Seed (-1 random)"
@@ -213,7 +286,6 @@ export default function RunControls({
             onChange={value => onSampleChange({ seed: Math.min(4294967295, Math.max(-1, value || -1)) })}
             min={-1}
             max={4294967295}
-            disabled={running}
           />
         </div>
         <TextAreaInput
@@ -221,7 +293,6 @@ export default function RunControls({
           value={sample.negative_prompt}
           onChange={value => onSampleChange({ negative_prompt: value })}
           rows={2}
-          disabled={running}
         />
       </div>
 
@@ -235,30 +306,56 @@ export default function RunControls({
           {reason}
         </div>
       )}
+      {!ready && (
+        <div className="rounded border border-sky-900 bg-sky-950/30 px-2 py-1 text-[10px] text-sky-200">
+          The engine is stopped. You can queue runs now; they start after the engine is running.
+        </div>
+      )}
 
       <div className="flex gap-2">
         <button
           type="button"
-          onClick={running ? onCancel : onGenerate}
-          disabled={!hasImage || (!running && (!ready || !prompt.trim() || !!reason))}
-          className={`flex-1 px-3 py-2 rounded-md text-sm flex items-center justify-center gap-2 disabled:opacity-40 ${
-            running ? 'bg-red-800 hover:bg-red-700 text-white' : 'bg-blue-700 hover:bg-blue-600 text-white'
-          }`}
-          title={running ? 'Cancel the current generation' : 'Generate this prompt'}
+          onClick={onGenerate}
+          disabled={!hasImage || !prompt.trim() || !!reason}
+          className="flex-1 px-3 py-2 rounded-md text-sm flex items-center justify-center gap-2 disabled:opacity-40 bg-blue-700 hover:bg-blue-600 text-white"
+          title="Add this prompt and settings to the queue"
         >
-          {running ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
-          {running ? 'Cancel' : 'Generate'}
+          <Sparkles className="w-4 h-4" />
+          Generate
         </button>
         <button
           type="button"
           onClick={onQueue}
-          disabled={!hasImage || running || !ready || !!reason}
+          disabled={!hasImage || !!reason}
           className="px-2.5 py-2 rounded-md text-xs bg-gray-800 hover:bg-gray-700 text-gray-200 disabled:opacity-40"
           title="Queue this image against one or more checkpoints"
         >
           Queue…
         </button>
       </div>
+      {(running || queueRunning) && (
+        <div className="flex gap-2">
+          {running && (
+            <button
+              type="button"
+              onClick={onCancel}
+              className="flex-1 px-2 py-1.5 rounded-md text-[11px] bg-red-800 hover:bg-red-700 text-white flex items-center justify-center gap-1"
+            >
+              <Ban className="w-3.5 h-3.5" /> Cancel current
+            </button>
+          )}
+          {queueRunning && (
+            <button
+              type="button"
+              onClick={onPause}
+              className="flex-1 px-2 py-1.5 rounded-md text-[11px] bg-amber-800 hover:bg-amber-700 text-white flex items-center justify-center gap-1"
+            >
+              <Pause className="w-3.5 h-3.5" /> Pause after current
+            </button>
+          )}
+        </div>
+      )}
+      {running && <Loader2 className="w-3 h-3 animate-spin text-blue-300 mx-auto" />}
     </div>
   );
 }

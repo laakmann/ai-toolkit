@@ -1,5 +1,4 @@
 import { NextResponse } from 'next/server';
-import prisma from '@/server/prisma';
 import {
   EvaluationStoreError,
   deleteEvaluationRun,
@@ -8,13 +7,14 @@ import {
   saveEvaluationRun,
   type EvalJobRef,
 } from '@/server/evaluationStore';
+import { resolveEvaluationRef } from '@/server/evaluationContexts';
 
 export const dynamic = 'force-dynamic';
 
 const getJobRef = async (jobId: unknown): Promise<EvalJobRef | null> => {
   if (!jobId || typeof jobId !== 'string') return null;
-  const job = await prisma.job.findUnique({ where: { id: jobId }, select: { id: true, name: true } });
-  return job ? { id: job.id, name: job.name } : null;
+  const resolved = await resolveEvaluationRef(jobId);
+  return resolved?.ref || null;
 };
 
 const errorResponse = (error: unknown) => {
@@ -73,6 +73,8 @@ export async function POST(request: Request) {
       parentRunId: body?.parentRunId,
       promptModified: body?.promptModified,
       triggerInjected: body?.triggerInjected,
+      triggerWord: body?.triggerWord,
+      triggerMode: body?.triggerMode,
     });
     return NextResponse.json({ run });
   } catch (error) {

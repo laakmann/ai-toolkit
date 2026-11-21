@@ -267,7 +267,10 @@ export default function ImageBrowser({
                         : image.dataset}
                     </div>
                     {stat && (
-                      <div className="truncate text-[9px] text-gray-600">last {fmtDate(stat.lastAt)}</div>
+                      <div className="truncate text-[9px] text-gray-600">
+                        last {fmtDate(stat.lastAt)}
+                        {stat.lastSeconds != null ? ` · ${stat.lastSeconds.toFixed(1)}s` : ''}
+                      </div>
                     )}
                   </div>
                 </button>

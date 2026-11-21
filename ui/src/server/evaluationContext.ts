@@ -9,6 +9,8 @@ export interface EvaluationDataset {
   /** Absolute folder path. */
   path: string;
   caption_ext: string;
+  /** Dataset-level trigger; falls back to the job trigger when absent. */
+  trigger_word: string | null;
   exists: boolean;
   /** True when the job points outside DATASETS_FOLDER; it cannot be browsed. */
   outside_root: boolean;
@@ -72,10 +74,15 @@ export const getJobDatasets = async (jobConfig: unknown): Promise<EvaluationData
 
     const outside = !isUnderRoot(resolved, datasetsRoot);
     const relative = outside ? path.basename(resolved) : path.relative(datasetsRoot, resolved);
+    const trigger =
+      typeof entry?.trigger_word === 'string' && entry.trigger_word.trim() !== ''
+        ? entry.trigger_word.trim()
+        : null;
     datasets.push({
       name: (relative || path.basename(resolved)).split(path.sep).join('/'),
       path: resolved,
       caption_ext: normalizeCaptionExt(entry?.caption_ext),
+      trigger_word: trigger,
       exists,
       outside_root: outside,
     });

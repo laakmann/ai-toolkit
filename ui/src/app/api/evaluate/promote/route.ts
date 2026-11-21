@@ -1,6 +1,6 @@
 import { NextResponse } from 'next/server';
-import prisma from '@/server/prisma';
 import { EvaluationStoreError, promoteEvaluationRuns } from '@/server/evaluationStore';
+import { resolveEvaluationRef } from '@/server/evaluationContexts';
 
 export const dynamic = 'force-dynamic';
 
@@ -12,8 +12,9 @@ export async function POST(request: Request) {
     return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 });
   }
   const jobId = typeof body?.jobId === 'string' ? body.jobId : '';
-  const job = jobId ? await prisma.job.findUnique({ where: { id: jobId }, select: { id: true, name: true } }) : null;
-  if (!job) return NextResponse.json({ error: 'Job not found' }, { status: 404 });
+  const resolved = jobId ? await resolveEvaluationRef(jobId) : null;
+  const job = resolved?.ref || null;
+  if (!job) return NextResponse.json({ error: 'Evaluation context not found' }, { status: 404 });
 
   const runIds = Array.isArray(body?.runIds)
     ? body.runIds.filter((id: unknown): id is string => typeof id === 'string' && id.length > 0)

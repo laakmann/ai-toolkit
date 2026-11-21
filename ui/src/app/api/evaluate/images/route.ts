@@ -5,6 +5,7 @@ import { promisify } from 'util';
 import prisma from '@/server/prisma';
 import { getDatasetsRoot } from '@/server/settings';
 import { getJobDatasets, parseJobConfig } from '@/server/evaluationContext';
+import { contextDataset, resolveEvaluationRef } from '@/server/evaluationContexts';
 import {
   getCaptionIndex,
   searchCaptionIndex,
@@ -28,6 +29,14 @@ const resolveDatasets = async (body: any): Promise<IndexedDataset[]> => {
     : [];
 
   if (body?.jobId) {
+    const resolved = await resolveEvaluationRef(String(body.jobId));
+    if (!resolved) return [];
+    if (resolved.kind === 'dataset' && resolved.context) {
+      const entry = await contextDataset(resolved.context);
+      return entry.exists && !entry.outside_root
+        ? [{ name: entry.name, path: entry.path, caption_ext: entry.caption_ext }]
+        : [];
+    }
     const job = await prisma.job.findUnique({ where: { id: String(body.jobId) } });
     if (!job) return [];
     const entries = await getJobDatasets(parseJobConfig(job.job_config));

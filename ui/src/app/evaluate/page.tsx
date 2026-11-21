@@ -4,7 +4,9 @@ import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } fr
 import { useSearchParams } from 'next/navigation';
 import {
   Clipboard,
+  ExternalLink,
   FlaskConical,
+  Layers,
   Loader2,
   PanelLeft,
   PanelRight,
@@ -21,10 +23,12 @@ import ImageBrowser, { type SearchScope } from '@/components/evaluate/ImageBrows
 import RunControls from '@/components/evaluate/RunControls';
 import RunHistory from '@/components/evaluate/RunHistory';
 import BatchDialog from '@/components/evaluate/BatchDialog';
-import BatchPanel from '@/components/evaluate/BatchPanel';
+import ActivityPanel from '@/components/evaluate/ActivityPanel';
+import ContextDialog from '@/components/evaluate/ContextDialog';
 import PromoteDialog from '@/components/evaluate/PromoteDialog';
 import type {
   EvaluationContext,
+  EvaluationDatasetSummary,
   EvaluationImage,
   EvaluationRunSummary,
   EvalQueueItem,
@@ -32,9 +36,10 @@ import type {
   FullEvaluationRun,
   ImageRunStat,
   SizeMode,
+  TriggerMode,
 } from '@/components/evaluate/types';
 import { buildPreviewPayload, type CheckpointChoice } from '@/helpers/previewJob';
-import { exactSizeForTarget, promptsMatch, sizeForAspect } from '@/helpers/evaluation';
+import { MEGAPIXEL, exactSizeForTarget, promptsMatch, sizeForAspect } from '@/helpers/evaluation';
 import { parseBoundingBoxes } from '@/components/BoundingBoxOverlay';
 import { encodeFilePathForUrl, getFilename } from '@/utils/basic';
 import { apiClient } from '@/utils/api';
@@ -63,9 +68,11 @@ interface PersistedEvaluateState {
   browserOpen?: boolean;
   sidebarOpen?: boolean;
   tab?: RightTab;
+  megapixels?: number;
+  triggerMode?: TriggerMode;
 }
 
-type RightTab = 'run' | 'history' | 'batch' | 'caption';
+type RightTab = 'run' | 'history' | 'activity' | 'caption';
 
 const STORAGE_KEY = 'aitk_evaluate_page';
 const QUEUE_PREFIX = 'aitk_evaluate_queue_';
@@ -74,7 +81,10 @@ const loadPersisted = (): PersistedEvaluateState => {
   if (typeof window === 'undefined') return {};
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
-    return raw ? (JSON.parse(raw) as PersistedEvaluateState) : {};
+    const parsed = raw ? (JSON.parse(raw) as PersistedEvaluateState) : {};
+    // Older builds called the combined queue/recent tab "batch".
+    if ((parsed.tab as string) === 'batch') parsed.tab = 'activity';
+    return parsed;
   } catch {
     return {};
   }
@@ -112,10 +122,20 @@ const defaultSampleFrom = (context: EvaluationContext | null): EvalSampleSetting
   return {
     width: typeof sample.width === 'number' ? sample.width : 1024,
     height: typeof sample.height === 'number' ? sample.height : 1024,
-    num_inference_steps: typeof sample.sample_steps === 'number' ? sample.sample_steps : 30,
+    num_inference_steps:
+      typeof sample.sample_steps === 'number'
+        ? sample.sample_steps
+        : typeof sample.num_inference_steps === 'number'
+          ? sample.num_inference_steps
+          : 30,
     guidance_scale: typeof sample.guidance_scale === 'number' ? sample.guidance_scale : 4,
     seed: -1,
-    negative_prompt: typeof sample.neg === 'string' ? sample.neg : '',
+    negative_prompt:
+      typeof sample.neg === 'string'
+        ? sample.neg
+        : typeof sample.negative_prompt === 'string'
+          ? sample.negative_prompt
+          : '',
   };
 };
 
@@ -123,10 +143,13 @@ function EvaluatePageInner() {
   const searchParams = useSearchParams();
   const preferredJob = searchParams.get('job');
   const preferredImage = searchParams.get('image');
+  const preferredDataset = searchParams.get('dataset');
   const { gpuList } = useGPUInfo();
   const persisted = useMemo(loadPersisted, []);
 
   const [jobs, setJobs] = useState<JobRow[]>([]);
+  const [stubContexts, setStubContexts] = useState<EvaluationDatasetSummary['contexts']>([]);
+  const [contextDialogOpen, setContextDialogOpen] = useState(false);
   const [jobId, setJobId] = useState<string>(preferredJob || persisted.jobId || '');
   const [context, setContext] = useState<EvaluationContext | null>(null);
   const [contextStatus, setContextStatus] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
@@ -157,6 +180,8 @@ function EvaluatePageInner() {
   const [checkpointPath, setCheckpointPath] = useState('');
   const [sample, setSample] = useState<EvalSampleSettings>(defaultSampleFrom(null));
   const [sizeMode, setSizeMode] = useState<SizeMode>('aspect');
+  const [megapixels, setMegapixels] = useState<number>(persisted.megapixels ?? 1);
+  const [triggerMode, setTriggerMode] = useState<TriggerMode>(persisted.triggerMode || 'aitk');
 
   const [runs, setRuns] = useState<EvaluationRunSummary[]>([]);
   const [runsStatus, setRunsStatus] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
@@ -167,6 +192,8 @@ function EvaluatePageInner() {
   const [tab, setTab] = useState<RightTab>(persisted.tab || 'run');
   const [browserOpen, setBrowserOpen] = useState<boolean>(persisted.browserOpen ?? true);
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(persisted.sidebarOpen ?? true);
+  const [unreadQueue, setUnreadQueue] = useState(0);
+  const [unreadRecent, setUnreadRecent] = useState(0);
 
   const [checkedImages, setCheckedImages] = useState<Set<string>>(new Set());
   const [queue, setQueue] = useState<EvalQueueItem[]>([]);
@@ -213,12 +240,21 @@ function EvaluatePageInner() {
     try {
       localStorage.setItem(
         STORAGE_KEY,
-        JSON.stringify({ jobId, selectedPath, gpuId, browserOpen, sidebarOpen, tab } satisfies PersistedEvaluateState),
+        JSON.stringify({
+          jobId,
+          selectedPath,
+          gpuId,
+          browserOpen,
+          sidebarOpen,
+          tab,
+          megapixels,
+          triggerMode,
+        } satisfies PersistedEvaluateState),
       );
     } catch {
       // storage unavailable
     }
-  }, [jobId, selectedPath, gpuId, browserOpen, sidebarOpen, tab]);
+  }, [jobId, selectedPath, gpuId, browserOpen, sidebarOpen, tab, megapixels, triggerMode]);
 
   useEffect(() => {
     if (!notice) return;
@@ -226,18 +262,32 @@ function EvaluatePageInner() {
     return () => clearTimeout(timer);
   }, [notice]);
 
+  const loadStubContexts = useCallback(async () => {
+    try {
+      const response = await apiClient.get('/api/evaluate/contexts');
+      setStubContexts(Array.isArray(response.data?.contexts) ? response.data.contexts : []);
+    } catch {
+      setStubContexts([]);
+    }
+  }, []);
+
   // ---- jobs + context -----------------------------------------------------
   useEffect(() => {
+    loadStubContexts();
     apiClient
       .get('/api/jobs', { params: { job_type: 'train' } })
       .then(response => {
         const list: JobRow[] = response.data.jobs || [];
         setJobs(list);
+        if (preferredDataset) {
+          setContextDialogOpen(true);
+          return;
+        }
         if (!jobId && list.length > 0) setJobId(preferredJob || list[0].id);
       })
       .catch(() => {});
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [loadStubContexts]);
 
   useEffect(() => {
     if (!jobId) {
@@ -323,7 +373,13 @@ function EvaluatePageInner() {
         })
         .then(response => {
           if (cancelled) return;
-          const next: EvaluationImage[] = response.data.images || [];
+          const triggers = new Map(
+            (context?.datasets || []).map(dataset => [dataset.name, dataset.trigger_word || context?.triggerWord || null]),
+          );
+          const next: EvaluationImage[] = (response.data.images || []).map((image: EvaluationImage) => ({
+            ...image,
+            trigger_word: triggers.get(image.dataset) ?? context?.triggerWord ?? null,
+          }));
           setImages(next);
           setImagesStatus('success');
           visibleSelection(next);
@@ -340,7 +396,7 @@ function EvaluatePageInner() {
       clearTimeout(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [jobId, datasetKey, query, scope, imagesRefresh]);
+  }, [jobId, datasetKey, query, scope, imagesRefresh, context]);
 
   const selectedImage = useMemo(
     () => (selectedPath ? images.find(image => image.path === selectedPath) || null : null),
@@ -397,27 +453,36 @@ function EvaluatePageInner() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedImage?.path, captionRefresh]);
 
+  const sizeMultiple = context?.sizeMultiple || 16;
+  const currentTriggerWord = selectedImage?.trigger_word || context?.triggerWord || null;
+
   useEffect(() => {
     if (!targetWidth || !targetHeight || sizeMode === 'custom') return;
     const size =
       sizeMode === 'exact'
-        ? exactSizeForTarget(targetWidth, targetHeight)
-        : sizeForAspect(targetWidth, targetHeight);
+        ? exactSizeForTarget(targetWidth, targetHeight, sizeMultiple)
+        : sizeForAspect(targetWidth, targetHeight, {
+            area: megapixels * MEGAPIXEL,
+            multiple: sizeMultiple,
+          });
     setSample(current =>
       current.width === size.width && current.height === size.height
         ? current
         : { ...current, width: size.width, height: size.height },
     );
-  }, [targetWidth, targetHeight, sizeMode]);
+  }, [targetWidth, targetHeight, sizeMode, megapixels, sizeMultiple]);
 
   const generatedSize = useMemo(() => {
     if (targetWidth && targetHeight && sizeMode !== 'custom') {
       return sizeMode === 'exact'
-        ? exactSizeForTarget(targetWidth, targetHeight)
-        : sizeForAspect(targetWidth, targetHeight);
+        ? exactSizeForTarget(targetWidth, targetHeight, sizeMultiple)
+        : sizeForAspect(targetWidth, targetHeight, {
+            area: megapixels * MEGAPIXEL,
+            multiple: sizeMultiple,
+          });
     }
     return { width: sample.width, height: sample.height };
-  }, [targetWidth, targetHeight, sizeMode, sample.width, sample.height]);
+  }, [targetWidth, targetHeight, sizeMode, megapixels, sizeMultiple, sample.width, sample.height]);
 
   const promptModified = !promptsMatch(caption, prompt);
   const targetBoxes = useMemo(() => parseBoundingBoxes(caption), [caption]);
@@ -458,6 +523,7 @@ function EvaluatePageInner() {
           lastAt: run.created_at,
           modified: run.prompt_modified,
           lastRunId: run.id,
+          lastSeconds: run.seconds,
         });
       } else {
         existing.count += 1;
@@ -465,6 +531,7 @@ function EvaluatePageInner() {
         if (run.created_at > existing.lastAt) {
           existing.lastAt = run.created_at;
           existing.lastRunId = run.id;
+          existing.lastSeconds = run.seconds;
         }
       }
     }
@@ -479,6 +546,11 @@ function EvaluatePageInner() {
             .sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id))
         : [],
     [runs, selectedPath],
+  );
+
+  const recentRuns = useMemo(
+    () => [...runs].sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id)).slice(0, 20),
+    [runs],
   );
 
   useEffect(() => {
@@ -556,12 +628,14 @@ function EvaluatePageInner() {
     checkpoint: CheckpointChoice | null;
     parentRunId: string | null;
     promptModified: boolean;
+    triggerWord?: string | null;
+    triggerMode?: TriggerMode;
     onProgress?: (progress: { step: number; total: number | null } | null) => void;
   }
 
   const executeRun = useCallback(
     async (options: RunOptions): Promise<EvaluationRunSummary> => {
-      if (!context) throw new Error('No training job selected.');
+      if (!context) throw new Error('No evaluation context selected.');
       if (!engineJobId) throw new Error('Start the inference engine first.');
       if (!options.prompt.trim()) throw new Error('The prompt is empty.');
 
@@ -580,6 +654,8 @@ function EvaluatePageInner() {
         sampleIndex: 0,
         checkpointPath: options.checkpoint?.path || null,
         includeBaseLora: !options.checkpoint?.path,
+        triggerWord: options.triggerWord,
+        triggerMode: options.triggerMode || triggerMode,
       });
 
       const abort = new AbortController();
@@ -623,7 +699,7 @@ function EvaluatePageInner() {
         const settings = startSettings?.model && startSettings?.sample ? startSettings : payload;
 
         const response = await apiClient.post('/api/evaluate/runs', {
-          jobId: context.job.id,
+          jobId: context.ref.id,
           sourcePath: result.path,
           prompt: usedPrompt,
           sourcePrompt: options.sourcePrompt,
@@ -653,6 +729,8 @@ function EvaluatePageInner() {
           parentRunId: options.parentRunId,
           promptModified: options.promptModified,
           triggerInjected,
+          triggerWord: options.triggerWord || null,
+          triggerMode: options.triggerMode || triggerMode,
         });
         const saved = response.data.run as EvaluationRunSummary;
         setRunsRefresh(value => value + 1);
@@ -665,7 +743,7 @@ function EvaluatePageInner() {
         requestIdRef.current = null;
       }
     },
-    [context, engineJobId],
+    [context, engineJobId, triggerMode],
   );
 
   useEffect(() => {
@@ -677,33 +755,33 @@ function EvaluatePageInner() {
     [context, checkpointPath],
   );
 
-  const generateCurrent = async () => {
+  const generateCurrent = () => {
     if (!selectedImage || !context) return;
-    setRunning(true);
-    setError(null);
-    setNotice(null);
-    setProgress(null);
-    try {
-      const saved = await executeRun({
-        image: selectedImage,
-        prompt,
-        sourcePrompt: caption,
-        sample: { ...sample, width: generatedSize.width, height: generatedSize.height },
-        checkpoint: currentCheckpoint,
-        parentRunId: null,
-        promptModified,
-        onProgress: setProgress,
-      });
-      setSelectedRunId(saved.id);
-      setNotice(
-        `Saved evaluation ${saved.checkpoint_label.toLowerCase()} · seed ${saved.seed ?? '?'} · ${saved.width}×${saved.height}`,
-      );
-    } catch (err: any) {
-      if (err?.message !== 'Cancelled') setError(errorText(err));
-    } finally {
-      setRunning(false);
-      setProgress(null);
-    }
+    const now = Date.now();
+    const item: EvalQueueItem = {
+      id: `${now}_${Math.random().toString(36).slice(2, 7)}`,
+      imagePath: selectedImage.path,
+      imageName: selectedImage.filename,
+      dataset: selectedImage.dataset,
+      prompt,
+      sourcePrompt: caption,
+      captionExt: selectedImage.caption_ext,
+      checkpoint: currentCheckpoint || {
+        path: '',
+        step: 0,
+        label: 'Base model',
+        filename: '',
+      },
+      sample: { ...sample, width: generatedSize.width, height: generatedSize.height },
+      targetWidth: selectedImage.width,
+      targetHeight: selectedImage.height,
+      parentRunId: null,
+      promptModified,
+      triggerWord: currentTriggerWord,
+      triggerMode,
+      status: 'pending',
+    };
+    enqueueItems([item], true);
   };
 
   const cancelCurrent = () => {
@@ -718,8 +796,11 @@ function EvaluatePageInner() {
   useEffect(() => {
     if (!jobId) return;
     const loaded = loadQueue(jobId);
+    queueRef.current = loaded;
     setQueue(loaded);
     setQueueJobId(jobId);
+    setUnreadQueue(0);
+    setUnreadRecent(0);
   }, [jobId]);
 
   useEffect(() => {
@@ -731,21 +812,37 @@ function EvaluatePageInner() {
   }, [queue, queueJobId, jobId]);
 
   const setQueueItem = (id: string, patch: Partial<EvalQueueItem>) => {
-    setQueue(current => current.map(item => (item.id === id ? { ...item, ...patch } : item)));
+    setQueue(current => {
+      const next = current.map(item => (item.id === id ? { ...item, ...patch } : item));
+      queueRef.current = next;
+      return next;
+    });
+  };
+
+  const enqueueItems = (items: EvalQueueItem[], autoStart: boolean) => {
+    if (items.length === 0) return;
+    const next = [...queueRef.current, ...items];
+    queueRef.current = next;
+    setQueue(next);
+    setSidebarOpen(true);
+    if (!autoStart) setTab('activity');
+    if (tab !== 'activity') setUnreadQueue(value => value + items.length);
+    setNotice(
+      `${items.length} run${items.length === 1 ? '' : 's'} added to the queue.${
+        autoStart && !ready ? ' Start the engine to run it.' : ''
+      }`,
+    );
+    if (autoStart && ready) void runBatch();
   };
 
   const addToQueue = (items: EvalQueueItem[]) => {
-    if (items.length === 0) return;
-    setQueue(current => [...current, ...items]);
-    setTab('batch');
-    setSidebarOpen(true);
-    setNotice(`${items.length} run${items.length === 1 ? '' : 's'} added to the batch queue.`);
+    enqueueItems(items, false);
   };
 
-  const runBatch = async () => {
+  async function runBatch() {
     if (batchRunningRef.current) return;
     if (!ready) {
-      setError('Start the inference engine before running the batch.');
+      setError('Start the inference engine before running the queue.');
       return;
     }
     batchRunningRef.current = true;
@@ -762,7 +859,7 @@ function EvaluatePageInner() {
         );
         if (!item || !executeRunRef.current) break;
         attempted.add(item.id);
-        setQueueItem(item.id, { status: 'running', error: undefined });
+        setQueueItem(item.id, { status: 'running', error: undefined, startedAt: Date.now(), progress: null });
         setRunning(true);
         setProgress(null);
         try {
@@ -777,6 +874,7 @@ function EvaluatePageInner() {
               caption_preview: '',
               filename_text: '',
               prompt_text: '',
+              trigger_word: item.triggerWord,
             },
             prompt: item.prompt,
             sourcePrompt: item.sourcePrompt,
@@ -784,9 +882,20 @@ function EvaluatePageInner() {
             checkpoint: item.checkpoint.path ? item.checkpoint : null,
             parentRunId: item.parentRunId,
             promptModified: item.promptModified,
-            onProgress: setProgress,
+            triggerWord: item.triggerWord,
+            triggerMode: item.triggerMode || triggerMode,
+            onProgress: nextProgress => {
+              setProgress(nextProgress);
+              setQueueItem(item.id, { progress: nextProgress });
+            },
           });
-          setQueueItem(item.id, { status: 'done', runId: saved.id });
+          setQueueItem(item.id, {
+            status: 'done',
+            runId: saved.id,
+            seconds: saved.seconds,
+            progress: null,
+          });
+          if (tab !== 'activity') setUnreadRecent(value => value + 1);
         } catch (err: any) {
           const message = errorText(err);
           if (message === 'Cancelled') {
@@ -805,8 +914,16 @@ function EvaluatePageInner() {
       setBatchRunning(false);
       setRunning(false);
       setProgress(null);
+      // A Generate click can land in the gap between the loop's last check and
+      // this finally block. Pick that item up rather than leaving it pending.
+      if (
+        !batchPauseRef.current &&
+        queueRef.current.some(entry => entry.status === 'pending' || entry.status === 'interrupted')
+      ) {
+        setTimeout(() => void runBatch(), 0);
+      }
     }
-  };
+  }
 
   const pauseBatch = () => {
     batchPauseRef.current = true;
@@ -847,7 +964,7 @@ function EvaluatePageInner() {
     setBatchInitialCheckpoints(checkpointPath ? [checkpointPath] : []);
     setBatchParentRunId(null);
     setBatchPromptMode(chosen.length > 1 ? 'caption' : 'current');
-    setBatchSizeMode(chosen.length > 1 ? 'aspect' : 'current');
+    setBatchSizeMode('aspect');
     setBatchOpen(true);
   };
 
@@ -898,7 +1015,7 @@ function EvaluatePageInner() {
     setBatchPromptMode('current');
     setBatchSizeMode('current');
     setBatchOpen(true);
-    setTab('batch');
+    setTab('activity');
   };
 
   const loadRunSettings = async (run: EvaluationRunSummary) => {
@@ -917,6 +1034,9 @@ function EvaluatePageInner() {
     setPrompt(detail.prompt);
     setSourcePrompt(detail.sourcePrompt);
     setCheckpointPath(detail.settings.checkpoint?.path || '');
+    if (detail.settings.prompt?.trigger_mode === 'aitk' || detail.settings.prompt?.trigger_mode === 'tokens' || detail.settings.prompt?.trigger_mode === 'off') {
+      setTriggerMode(detail.settings.prompt.trigger_mode);
+    }
     setSizeMode('custom');
     setSample({
       width: typeof runSample.width === 'number' ? runSample.width : run.width || 1024,
@@ -1004,12 +1124,24 @@ function EvaluatePageInner() {
       : caption;
   const compareModified = selectedRun ? selectedRun.prompt_modified : promptModified;
 
-  const tabs: { value: RightTab; label: string; count?: number }[] = [
+  const tabs: { value: RightTab; label: string; count?: number; dot?: boolean }[] = [
     { value: 'run', label: 'Run' },
     { value: 'history', label: 'History', count: imageRuns.length },
-    { value: 'batch', label: 'Batch', count: queue.filter(item => item.status === 'pending').length },
+    {
+      value: 'activity',
+      label: 'Activity',
+      count: queue.filter(item => ['pending', 'running', 'interrupted'].includes(item.status)).length,
+      dot: batchRunning || unreadQueue > 0 || unreadRecent > 0,
+    },
     { value: 'caption', label: 'Caption' },
   ];
+
+  useEffect(() => {
+    if (tab === 'activity') {
+      setUnreadQueue(0);
+      setUnreadRecent(0);
+    }
+  }, [tab]);
 
   return (
     <>
@@ -1022,20 +1154,64 @@ function EvaluatePageInner() {
             onChange={event => setJobId(event.target.value)}
             disabled={running || batchRunning}
             className="ml-1 max-w-[16rem] bg-gray-950 border border-gray-700 rounded px-2 py-1 text-xs text-gray-100 disabled:opacity-50"
-            title="Training job"
+            title="Evaluation context"
           >
-            {jobs.length === 0 && <option value="">No training jobs</option>}
-            {jobs.map(job => (
-              <option key={job.id} value={job.id}>
-                {job.name} ({job.status})
-              </option>
-            ))}
+            {jobs.length === 0 && stubContexts.length === 0 && <option value="">No contexts</option>}
+            {jobs.length > 0 && (
+              <optgroup label="Training jobs">
+                {jobs.map(job => (
+                  <option key={job.id} value={job.id}>
+                    {job.name} ({job.status})
+                  </option>
+                ))}
+              </optgroup>
+            )}
+            {stubContexts.length > 0 && (
+              <optgroup label="Dataset / base model">
+                {stubContexts.map(context => (
+                  <option key={context.id} value={context.id}>
+                    {context.name}
+                  </option>
+                ))}
+              </optgroup>
+            )}
           </select>
+          <button
+            type="button"
+            onClick={() => setContextDialogOpen(true)}
+            disabled={running || batchRunning}
+            className="px-2 py-1 rounded bg-gray-800 hover:bg-gray-700 text-[11px] text-gray-200 disabled:opacity-40 flex items-center gap-1"
+            title="Browse datasets, their jobs, and base-model contexts"
+          >
+            <Layers className="w-3.5 h-3.5" /> Datasets
+          </button>
           {context && (
             <span className="hidden xl:inline text-[11px] text-gray-500">
               {context.datasets.length} dataset{context.datasets.length === 1 ? '' : 's'} ·{' '}
               {context.checkpoints.length} checkpoint{context.checkpoints.length === 1 ? '' : 's'}
             </span>
+          )}
+          {context?.kind === 'job' && (
+            <a
+              href={`/jobs/new?id=${encodeURIComponent(context.ref.id)}`}
+              target="_blank"
+              rel="noreferrer"
+              className="px-1.5 py-1 rounded text-[11px] text-gray-400 hover:text-gray-100 hover:bg-gray-800 flex items-center gap-1"
+              title="Open this job in the Edit context"
+            >
+              <ExternalLink className="w-3.5 h-3.5" /> Edit job
+            </a>
+          )}
+          {context?.kind === 'dataset' && context.dataset && (
+            <a
+              href={`/datasets/${encodeURIComponent(context.dataset.name)}`}
+              target="_blank"
+              rel="noreferrer"
+              className="px-1.5 py-1 rounded text-[11px] text-gray-400 hover:text-gray-100 hover:bg-gray-800 flex items-center gap-1"
+              title="Open the dataset"
+            >
+              <ExternalLink className="w-3.5 h-3.5" /> Dataset
+            </a>
           )}
         </div>
         <div className="flex-1" />
@@ -1152,7 +1328,7 @@ function EvaluatePageInner() {
               ) : contextError ? (
                 <span className="text-rose-300">{contextError}</span>
               ) : (
-                'Pick a training job, then an image to evaluate.'
+                'Pick a training job or dataset context, then an image to evaluate.'
               )}
             </div>
           ) : (
@@ -1199,7 +1375,9 @@ function EvaluatePageInner() {
                   selectedRun
                     ? {
                         url: resultUrl!,
-                        label: `${selectedRun.checkpoint_label} · ${selectedRun.width || '?'}×${selectedRun.height || '?'}`,
+                        label: `${selectedRun.checkpoint_label} · ${selectedRun.width || '?'}×${selectedRun.height || '?'}${
+                          selectedRun.seconds != null ? ` · ${selectedRun.seconds.toFixed(1)}s` : ''
+                        }`,
                         width: selectedRun.width,
                         height: selectedRun.height,
                         filename: getFilename(selectedRun.result_path),
@@ -1223,7 +1401,9 @@ function EvaluatePageInner() {
                         key={run.id}
                         type="button"
                         onClick={() => setSelectedRunId(run.id)}
-                        title={`${run.checkpoint_label} · ${run.prompt_preview}`}
+                        title={`${run.checkpoint_label} · ${run.prompt_preview}${
+                          run.seconds != null ? ` · ${run.seconds.toFixed(1)}s` : ''
+                        }`}
                         className={`relative h-16 w-16 shrink-0 rounded-md overflow-hidden border-2 ${
                           selected ? 'border-blue-500' : 'border-transparent hover:border-gray-600'
                         } bg-gray-900`}
@@ -1264,6 +1444,9 @@ function EvaluatePageInner() {
                 >
                   {entry.label}
                   {entry.count ? <span className="ml-1 text-[9px] text-gray-500">{entry.count}</span> : null}
+                  {entry.dot ? (
+                    <span className="ml-1 inline-block w-1.5 h-1.5 rounded-full bg-sky-400 animate-pulse align-middle" />
+                  ) : null}
                 </button>
               ))}
             </div>
@@ -1283,14 +1466,22 @@ function EvaluatePageInner() {
                   onSampleChange={patch => setSample(current => ({ ...current, ...patch }))}
                   sizeMode={sizeMode}
                   onSizeModeChange={setSizeMode}
+                  megapixels={megapixels}
+                  onMegapixelsChange={setMegapixels}
+                  sizeMultiple={sizeMultiple}
                   generatedSize={generatedSize}
+                  triggerWord={currentTriggerWord}
+                  triggerMode={triggerMode}
+                  onTriggerModeChange={setTriggerMode}
                   onGenerate={generateCurrent}
                   onCancel={() => {
                     cancelCurrent();
                     batchPauseRef.current = true;
                   }}
+                  onPause={pauseBatch}
                   onQueue={openBatchForCurrent}
-                  running={running || batchRunning}
+                  running={running}
+                  queueRunning={batchRunning}
                   ready={ready}
                   hasImage={!!selectedImage}
                   warnings={context?.support.warnings || []}
@@ -1311,18 +1502,34 @@ function EvaluatePageInner() {
                 />
               )}
 
-              {tab === 'batch' && (
-                <BatchPanel
+              {tab === 'activity' && (
+                <ActivityPanel
                   queue={queue}
+                  recent={recentRuns}
                   running={batchRunning}
-                  onStart={runBatch}
+                  unreadQueue={unreadQueue}
+                  unreadRecent={unreadRecent}
+                  onStart={() => {
+                    setUnreadQueue(0);
+                    void runBatch();
+                  }}
                   onPause={pauseBatch}
                   onClearFinished={() =>
-                    setQueue(current =>
-                      current.filter(item => ['pending', 'running', 'interrupted'].includes(item.status)),
-                    )
+                    setQueue(current => {
+                      const next = current.filter(item =>
+                        ['pending', 'running', 'interrupted'].includes(item.status),
+                      );
+                      queueRef.current = next;
+                      return next;
+                    })
                   }
-                  onRemove={id => setQueue(current => current.filter(item => item.id !== id))}
+                  onRemove={id =>
+                    setQueue(current => {
+                      const next = current.filter(item => item.id !== id);
+                      queueRef.current = next;
+                      return next;
+                    })
+                  }
                   onRetry={retryQueueItem}
                   onSelectRun={(runId, imagePath) => {
                     setQuery('');
@@ -1434,7 +1641,22 @@ function EvaluatePageInner() {
         parentRunId={batchParentRunId}
         defaultPromptMode={batchPromptMode}
         defaultSizeMode={batchSizeMode}
+        megapixels={megapixels}
+        sizeMultiple={sizeMultiple}
+        triggerWord={currentTriggerWord}
+        triggerMode={triggerMode}
         onQueue={addToQueue}
+      />
+
+      <ContextDialog
+        isOpen={contextDialogOpen}
+        onClose={() => setContextDialogOpen(false)}
+        initialDataset={preferredDataset}
+        onOpenJob={id => setJobId(id)}
+        onOpenContext={id => {
+          setJobId(id);
+          void loadStubContexts();
+        }}
       />
 
       <PromoteDialog

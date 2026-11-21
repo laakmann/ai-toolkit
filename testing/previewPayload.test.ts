@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  applyTriggerMode,
   buildPreviewPayload,
   injectTrigger,
   parseCheckpoint,
@@ -169,11 +170,19 @@ test('per-sample settings win, including explicit seed and sigmas', () => {
   assert.equal(payload.sample.ctrl_idx, 1);
 });
 
-test('trigger words replace [name]/[trigger] but are never prepended', () => {
+test('trigger words replace [name]/[trigger] and can be prepended AITK-style', () => {
   assert.equal(injectTrigger('a photo of [name]', 'ohwx'), 'a photo of ohwx');
   assert.equal(injectTrigger('[trigger] in [name] style', 'ohwx'), 'ohwx in ohwx style');
   assert.equal(injectTrigger('a cat', 'ohwx'), 'a cat');
   assert.equal(injectTrigger('a [name] cat', null), 'a  cat');
+
+  assert.equal(injectTrigger('a cat', 'ohwx', { addIfNotPresent: true }), 'ohwx a cat');
+  assert.equal(injectTrigger('a cat with ohwx', 'ohwx', { addIfNotPresent: true }), 'a cat with ohwx');
+  assert.equal(injectTrigger('[trigger] a cat', 'ohwx', { addIfNotPresent: true }), 'ohwx a cat');
+  assert.equal(applyTriggerMode('a cat', 'ohwx', 'aitk'), 'ohwx a cat');
+  assert.equal(applyTriggerMode('a cat', 'ohwx', 'tokens'), 'a cat');
+  assert.equal(applyTriggerMode('a cat', 'ohwx', 'off'), 'a cat');
+  assert.equal(applyTriggerMode('[trigger] a cat', 'ohwx', 'off'), '[trigger] a cat');
 
   const payload = buildPreviewPayload({
     jobConfig: jobConfig(),
@@ -183,6 +192,27 @@ test('trigger words replace [name]/[trigger] but are never prepended', () => {
     checkpointPath: null,
   });
   assert.equal(payload.sample.prompt, 'a photo of ohwx');
+
+  const aitk = buildPreviewPayload({
+    jobConfig: jobConfig(),
+    sample: { prompt: 'a photo of a cat' },
+    prompt: 'a photo of a cat',
+    sampleIndex: 0,
+    checkpointPath: null,
+    triggerMode: 'aitk',
+  });
+  assert.equal(aitk.sample.prompt, 'ohwx a photo of a cat');
+
+  const datasetTrigger = buildPreviewPayload({
+    jobConfig: jobConfig(),
+    sample: { prompt: 'a photo of a cat' },
+    prompt: 'a photo of a cat',
+    sampleIndex: 0,
+    checkpointPath: null,
+    triggerWord: 'dataset-token',
+    triggerMode: 'aitk',
+  });
+  assert.equal(datasetTrigger.sample.prompt, 'dataset-token a photo of a cat');
 });
 
 test('unsupported jobs are explained instead of guessed', () => {

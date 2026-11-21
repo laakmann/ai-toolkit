@@ -47,6 +47,8 @@ export interface EvalRunSettings {
     modified: boolean;
     parent_run_id: string | null;
     trigger_injected?: boolean;
+    trigger_word?: string | null;
+    trigger_mode?: string | null;
   };
   model: Record<string, any>;
   sample: Record<string, any>;
@@ -66,6 +68,8 @@ export interface EvalRunSummary {
   height: number | null;
   seed: number | null;
   steps: number | null;
+  /** Generation time reported by the engine, excluding model load. */
+  seconds: number | null;
   prompt_preview: string;
   prompt_modified: boolean;
   parent_run_id: string | null;
@@ -86,6 +90,8 @@ export interface SaveRunInput {
   /** Compare the user's prompt, not the trigger-substituted prompt, to the caption. */
   promptModified?: boolean;
   triggerInjected?: boolean;
+  triggerWord?: string | null;
+  triggerMode?: string | null;
 }
 
 export class EvaluationStoreError extends Error {
@@ -158,6 +164,7 @@ const summaryFromSettings = (settings: EvalRunSettings): EvalRunSummary => ({
   height: settings.result?.height ?? settings.sample?.height ?? null,
   seed: settings.result?.seed ?? settings.sample?.seed ?? null,
   steps: settings.result?.steps ?? settings.sample?.num_inference_steps ?? null,
+  seconds: typeof settings.result?.seconds === 'number' ? settings.result.seconds : null,
   prompt_preview: settings.prompt?.preview || '',
   prompt_modified: !!settings.prompt?.modified,
   parent_run_id: settings.prompt?.parent_run_id || null,
@@ -244,6 +251,8 @@ export const saveEvaluationRun = async (input: SaveRunInput): Promise<EvalRunSum
         modified,
         parent_run_id: input.parentRunId || null,
         trigger_injected: input.triggerInjected === true,
+        trigger_word: input.triggerWord || null,
+        trigger_mode: input.triggerMode || null,
       },
       model,
       sample,

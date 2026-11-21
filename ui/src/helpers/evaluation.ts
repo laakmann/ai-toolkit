@@ -7,8 +7,40 @@ export interface Size {
   height: number;
 }
 
-export const DEFAULT_EVAL_AREA = 1024 * 1024;
+export const MEGAPIXEL = 1_000_000;
+export const DEFAULT_EVAL_MEGAPIXELS = 1;
+export const DEFAULT_EVAL_AREA = DEFAULT_EVAL_MEGAPIXELS * MEGAPIXEL;
 export const DEFAULT_EVAL_MULTIPLE = 16;
+
+/**
+ * Pixel multiples used by each model's spatial buckets. Values mirror
+ * `get_bucket_divisibility()` in the model packages. Most architectures are
+ * happy with 16; these need 32 for their VAE downsample times patch size.
+ * Unknown or tagged architectures fall back to 16.
+ */
+const ARCH_SIZE_MULTIPLES: Record<string, number> = {
+  anima: 32,
+  chroma: 32,
+  chroma_radiance: 32,
+  ernie_image: 32,
+  hidream_o1: 32,
+  ltx2: 32,
+  'ltx2.3': 32,
+  'ltx2.5': 32,
+  minimax_h3: 32,
+  nucleus_image: 32,
+  qwen_image: 32,
+  qwen_image_2: 32,
+  qwen38: 32,
+  wan22_5b: 32,
+  zeta_chroma: 32,
+};
+
+export const sizeMultipleForArch = (arch?: string | null): number => {
+  if (!arch) return DEFAULT_EVAL_MULTIPLE;
+  const base = arch.split(':')[0].trim().toLowerCase();
+  return ARCH_SIZE_MULTIPLES[base] ?? DEFAULT_EVAL_MULTIPLE;
+};
 
 const isPositive = (value: unknown): value is number =>
   typeof value === 'number' && Number.isFinite(value) && value > 0;
@@ -24,6 +56,18 @@ const gcd = (a: number, b: number): number => {
   return x || 1;
 };
 
+const simpleAspect = (ratio: number): string | null => {
+  // Prefer a recognisable ratio when it is within 0.75% of the real one. This
+  // keeps 1520x1008 (1.508) labelled "3:2" instead of "1.51:1", so a target
+  // and its near-identical generated result do not look like different shapes.
+  for (let h = 1; h <= 10; h += 1) {
+    const w = Math.round(ratio * h);
+    if (w < 1 || w > 40) continue;
+    if (Math.abs(w / h - ratio) <= ratio * 0.0075) return `${w}:${h}`;
+  }
+  return null;
+};
+
 /** Human aspect ratio, e.g. 1536x1024 -> "3:2". */
 export const aspectLabel = (width?: number | null, height?: number | null): string => {
   if (!isPositive(width) || !isPositive(height)) return '—';
@@ -31,7 +75,22 @@ export const aspectLabel = (width?: number | null, height?: number | null): stri
   const w = Math.round(width / divisor);
   const h = Math.round(height / divisor);
   if (w <= 40 && h <= 40) return `${w}:${h}`;
-  return `${(width / height).toFixed(2)}:1`;
+  return simpleAspect(width / height) ?? `${(width / height).toFixed(2)}:1`;
+};
+
+/** Relative aspect drift between a target and the generated size, as a fraction. */
+export const aspectDrift = (
+  targetWidth?: number | null,
+  targetHeight?: number | null,
+  generatedWidth?: number | null,
+  generatedHeight?: number | null,
+): number => {
+  if (!isPositive(targetWidth) || !isPositive(targetHeight) || !isPositive(generatedWidth) || !isPositive(generatedHeight)) {
+    return 0;
+  }
+  const target = targetWidth / targetHeight;
+  const generated = generatedWidth / generatedHeight;
+  return Math.abs(generated - target) / target;
 };
 
 /** Round a dimension to the model's bucket divisibility, never below one step. */
@@ -55,10 +114,39 @@ export const sizeForAspect = (
     return { width: 1024, height: 1024 };
   }
   const step = Math.max(1, Math.round(multiple));
+  const ratio = width / height;
   const scale = Math.sqrt(area / (width * height));
-  const scaledW = Math.max(step, Math.round((width * scale) / step) * step);
-  const scaledH = Math.max(step, Math.round((height * scale) / step) * step);
-  return { width: scaledW, height: scaledH };
+  const idealW = width * scale;
+  const idealH = height * scale;
+
+  // Rounding both axes independently moves the ratio for narrow or extreme
+  // targets. Try the two buckets nearest each ideal dimension and keep the
+  // candidate closest to the target ratio, using area only as a tie-breaker.
+  const candidates = new Set<string>();
+  for (const wx of [Math.floor(idealW / step) * step, Math.ceil(idealW / step) * step]) {
+    for (const hy of [Math.floor(idealH / step) * step, Math.ceil(idealH / step) * step]) {
+      const cw = Math.max(step, Math.min(4096, wx));
+      const ch = Math.max(step, Math.min(4096, hy));
+      candidates.add(`${cw}x${ch}`);
+    }
+  }
+
+  let best: Size = {
+    width: Math.max(step, Math.min(4096, Math.round(idealW / step) * step)),
+    height: Math.max(step, Math.min(4096, Math.round(idealH / step) * step)),
+  };
+  let bestScore = Number.POSITIVE_INFINITY;
+  for (const candidate of candidates) {
+    const [cw, ch] = candidate.split('x').map(Number);
+    const ratioError = Math.abs(cw / ch - ratio) / ratio;
+    const areaError = Math.abs(cw * ch - area) / area;
+    const score = ratioError * 10 + areaError;
+    if (score < bestScore) {
+      bestScore = score;
+      best = { width: cw, height: ch };
+    }
+  }
+  return best;
 };
 
 /** The target's own size, reduced to the model's required multiple. */
