@@ -1325,6 +1325,14 @@ function EvaluatePageInner() {
                   onRemove={id => setQueue(current => current.filter(item => item.id !== id))}
                   onRetry={retryQueueItem}
                   onSelectRun={(runId, imagePath) => {
+                    setQuery('');
+                    if (context) {
+                      setSelectedDatasets(
+                        context.datasets
+                          .filter(dataset => !dataset.outside_root && dataset.exists)
+                          .map(dataset => dataset.name),
+                      );
+                    }
                     setSelectedPath(imagePath);
                     setSelectedRunId(runId);
                     setTab('history');

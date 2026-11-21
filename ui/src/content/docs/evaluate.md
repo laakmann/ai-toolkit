@@ -48,10 +48,9 @@ Evaluation outputs are intentionally outside the dataset:
   prompt.txt
   source-prompt.txt   # only when the prompt differs from the caption
   settings.json
-  promotion.json      # optional, written when copied to a dataset
 ```
 
-`prompt.txt` is the exact prompt sent to the engine. `settings.json` holds everything else separately: source image, checkpoint step, model and LoRAs, size, steps, guidance, seed, resolved result dimensions, hashes, and the parent run for a repeated modified prompt.
+`prompt.txt` is the exact prompt sent to the engine. `settings.json` holds everything else separately: source image, checkpoint step, model and LoRAs, size, steps, guidance, seed, resolved result dimensions, hashes, the parent run for a repeated modified prompt, and any dataset promotions.
 
 Results survive restarts and are loaded from the server, not from browser memory. The history strip under the comparison selects older runs; **Use settings** loads one back into the form.
 
