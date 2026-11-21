@@ -93,6 +93,28 @@ export const aspectDrift = (
   return Math.abs(generated - target) / target;
 };
 
+/**
+ * Largest box with `aspectRatio` that fits inside the available area. The
+ * comparison stage uses this to give the target and result one explicit frame;
+ * percentage max-height inside an auto-sized wrapper cannot constrain an image
+ * without also letting it overflow onto the controls below.
+ */
+export const fitWithin = (
+  availableWidth?: number | null,
+  availableHeight?: number | null,
+  aspectRatio?: number | null,
+): Size => {
+  if (!isPositive(availableWidth) || !isPositive(availableHeight)) return { width: 0, height: 0 };
+  const ratio = isPositive(aspectRatio) ? aspectRatio : 1;
+  let width = availableWidth;
+  let height = width / ratio;
+  if (height > availableHeight) {
+    height = availableHeight;
+    width = height * ratio;
+  }
+  return { width: Math.max(1, Math.floor(width)), height: Math.max(1, Math.floor(height)) };
+};
+
 /** Round a dimension to the model's bucket divisibility, never below one step. */
 export const floorToMultiple = (value: number, multiple = DEFAULT_EVAL_MULTIPLE): number => {
   const step = Math.max(1, Math.round(multiple));

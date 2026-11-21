@@ -6,6 +6,7 @@ import {
   canonicalPrompt,
   exactSizeForTarget,
   expandBatch,
+  fitWithin,
   loraDisplayLabel,
   promptsMatch,
   sizeForAspect,
@@ -22,6 +23,21 @@ test('aspect labels reduce common ratios and fall back to a decimal', () => {
   assert.equal(aspectLabel(1000, 707), '1.41:1');
   assert.equal(aspectLabel(null, 1024), '—');
   assert.ok(aspectDrift(1536, 1024, 1520, 1008) < 0.01);
+});
+
+test('fitWithin keeps the aspect ratio inside the available pane', () => {
+  // Landscape into a landscape pane: width-bound.
+  assert.deepEqual(fitWithin(800, 600, 3 / 2), { width: 800, height: 533 });
+  // Landscape into a tall pane: height-bound.
+  assert.deepEqual(fitWithin(400, 600, 3 / 2), { width: 400, height: 266 });
+  // Portrait into a landscape pane: height-bound and never overflows.
+  assert.deepEqual(fitWithin(800, 600, 2 / 3), { width: 400, height: 600 });
+  // Exact fit.
+  assert.deepEqual(fitWithin(900, 600, 3 / 2), { width: 900, height: 600 });
+  // Missing or invalid values collapse to zero so callers can hold the frame.
+  assert.deepEqual(fitWithin(0, 600, 3 / 2), { width: 0, height: 0 });
+  assert.deepEqual(fitWithin(800, 600, null), { width: 600, height: 600 });
+  assert.ok(fitWithin(300.7, 200.9, 1.5).width <= 300.7);
 });
 
 test('sizeForAspect keeps the ratio near one megapixel and the model multiple', () => {

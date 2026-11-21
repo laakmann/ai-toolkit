@@ -67,9 +67,11 @@ The prompt panel marks the state explicitly: **caption** means the text still ma
 ## Comparison
 
 - **Side by side** puts the target and result next to each other.
-- **Overlay** uses a draggable divider so composition differences are obvious.
+- **Overlay** uses a draggable divider so composition differences are obvious. Drag on the image or use the slider; the divider always covers the same frame as both images.
 - **Target** / **Result** show one pane.
 - The maximize button opens either image in a full-resolution zoom/pan viewer.
+
+Every mode sizes the image area to the largest frame that fits the actual pane, using the target's aspect ratio. The target fills that frame exactly and the result is drawn into the same box, so the two panes cannot drift apart or overflow onto the controls. Because generated sizes are rounded to the model's pixel multiple, a result whose ratio differs slightly from the target is cropped by a fraction of a percent in overlay mode rather than leaving a letterbox band.
 
 If the target caption is Ideogram JSON, its bounding boxes can be shown over the target. The **Caption** tab is a separate mode: it shows the dataset caption and opens the existing box editor only when you choose **Edit caption & boxes**. Saving there writes the dataset caption; it does not silently change the run prompt. **Use as prompt** is the explicit hand-off.
 

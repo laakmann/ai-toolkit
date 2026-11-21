@@ -5,7 +5,7 @@ import { createPortal } from 'react-dom';
 import { Columns2, Layers, Maximize2, Square, X } from 'lucide-react';
 import { TransformComponent, TransformWrapper } from 'react-zoom-pan-pinch';
 import BoundingBoxOverlay, { type OverlayBox } from '@/components/BoundingBoxOverlay';
-import { aspectLabel } from '@/helpers/evaluation';
+import { aspectLabel, fitWithin } from '@/helpers/evaluation';
 
 export type CompareMode = 'side' | 'overlay' | 'target' | 'result';
 
@@ -31,6 +31,32 @@ const dims = (media: MediaInfo) =>
     ? `${media.width}×${media.height} · ${aspectLabel(media.width, media.height)}`
     : '';
 
+/**
+ * Measure the image area and return the largest frame that preserves the
+ * requested aspect ratio. Both panes render into this explicit frame so an
+ * image can never be sized by a viewport guess and overflow the controls.
+ */
+function useFitBox(aspectRatio: number, watchKey?: string) {
+  const ref = useRef<HTMLDivElement | null>(null);
+  const [size, setSize] = useState<{ width: number; height: number }>({ width: 0, height: 0 });
+  const ratioRef = useRef(aspectRatio);
+  ratioRef.current = aspectRatio;
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const measure = () => setSize(fitWithin(el.clientWidth, el.clientHeight, ratioRef.current));
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(el);
+    return () => observer.disconnect();
+    // `watchKey` re-runs this when the measured element appears or the media
+    // changes, since neither necessarily changes the aspect ratio.
+  }, [aspectRatio, watchKey]);
+
+  return { ref, size };
+}
+
 function MediaPane({
   media,
   boxes,
@@ -42,6 +68,12 @@ function MediaPane({
   onExpand: (media: MediaInfo) => void;
   empty: string;
 }) {
+  const [natural, setNatural] = useState<{ url: string; width: number; height: number } | null>(null);
+  const metadataRatio =
+    media?.width && media?.height ? media.width / media.height : 0;
+  const naturalRatio = natural && natural.url === media?.url ? natural.width / natural.height : 0;
+  const { ref: boxRef, size } = useFitBox(metadataRatio || naturalRatio, media?.url);
+
   if (!media) {
     return (
       <div className="flex-1 min-w-0 flex items-center justify-center text-xs text-gray-600 border border-dashed border-gray-800 rounded-lg">
@@ -76,16 +108,25 @@ function MediaPane({
           <Maximize2 className="w-3.5 h-3.5" />
         </button>
       </div>
-      <div className="flex-1 min-h-0 relative flex items-center justify-center p-2">
-        <div className="relative inline-block max-w-full max-h-full">
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img
-            src={media.url}
-            alt={media.filename || media.label}
-            className="block max-w-full max-h-full object-contain select-none"
-            style={{ maxHeight: 'calc(100vh - 19rem)' }}
-          />
-          {boxes && boxes.length > 0 && <BoundingBoxOverlay boxes={boxes} />}
+      <div className="flex-1 min-h-0 p-2">
+        <div ref={boxRef} className="relative w-full h-full flex items-center justify-center">
+          {size.width > 0 && size.height > 0 && (
+            <div className="relative" style={{ width: size.width, height: size.height }}>
+              {/* eslint-disable-next-line @next/next/no-img-element */}
+              <img
+                src={media.url}
+                alt={media.filename || media.label}
+                onLoad={event => {
+                  const { naturalWidth, naturalHeight } = event.currentTarget;
+                  if (naturalWidth > 0 && naturalHeight > 0) {
+                    setNatural({ url: media.url, width: naturalWidth, height: naturalHeight });
+                  }
+                }}
+                className="block w-full h-full object-contain select-none"
+              />
+              {boxes && boxes.length > 0 && <BoundingBoxOverlay boxes={boxes} />}
+            </div>
+          )}
         </div>
       </div>
     </div>
@@ -98,7 +139,10 @@ export default function CompareStage({ target, result, boxes, prompt, sourceProm
   const [lightbox, setLightbox] = useState<MediaInfo | null>(null);
   const [mounted, setMounted] = useState(false);
   const [showBoxes, setShowBoxes] = useState(true);
+  const [targetNatural, setTargetNatural] = useState<{ url: string; width: number; height: number } | null>(null);
   const lastResultRef = useRef<string | null>(null);
+  const overlayFrameRef = useRef<HTMLDivElement | null>(null);
+  const overlayDraggingRef = useRef(false);
 
   useEffect(() => setMounted(true), []);
   useEffect(() => {
@@ -106,6 +150,25 @@ export default function CompareStage({ target, result, boxes, prompt, sourceProm
     else if (lastResultRef.current !== result.url) setMode('side');
     lastResultRef.current = result?.url || null;
   }, [result?.url]);
+
+  const targetMetadataRatio =
+    target.width && target.height ? target.width / target.height : 0;
+  const targetNaturalRatio =
+    targetNatural && targetNatural.url === target.url ? targetNatural.width / targetNatural.height : 0;
+  const resultMetadataRatio =
+    result?.width && result?.height ? result.width / result.height : 0;
+  const overlayRatio = targetMetadataRatio || targetNaturalRatio || resultMetadataRatio || 1;
+  const { ref: overlayBoxRef, size: overlaySize } = useFitBox(
+    overlayRatio,
+    `${result?.url || ''}:${mode}`,
+  );
+
+  const setOverlayFromClientX = (clientX: number) => {
+    const rect = overlayFrameRef.current?.getBoundingClientRect();
+    if (!rect || !rect.width) return;
+    const pct = ((clientX - rect.left) / rect.width) * 100;
+    setOverlay(Math.max(0, Math.min(100, Math.round(pct))));
+  };
 
   const modes: { value: CompareMode; label: string; icon: React.ReactNode; disabled?: boolean }[] = [
     { value: 'side', label: 'Side by side', icon: <Columns2 className="w-3.5 h-3.5" />, disabled: !result },
@@ -186,31 +249,61 @@ export default function CompareStage({ target, result, boxes, prompt, sourceProm
               </span>
               <span className="text-gray-500">{overlay}%</span>
             </div>
-            <div className="flex-1 min-h-0 relative flex items-center justify-center p-2">
-              <div className="relative inline-block max-w-full max-h-full">
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={target.url}
-                  alt={target.label}
-                  className="block max-w-full max-h-full object-contain select-none"
-                  style={{ maxHeight: 'calc(100vh - 19rem)' }}
-                />
-                {showBoxes && boxes && boxes.length > 0 && <BoundingBoxOverlay boxes={boxes} />}
-                <div
-                  className="absolute inset-0 overflow-hidden"
-                  style={{ clipPath: `inset(0 0 0 ${overlay}%)` }}
-                >
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={result.url}
-                    alt={result.label}
-                    className="absolute inset-0 w-full h-full object-contain select-none"
-                  />
-                </div>
-                <div
-                  className="absolute top-0 bottom-0 w-px bg-white/80 pointer-events-none"
-                  style={{ left: `${overlay}%` }}
-                />
+            <div className="flex-1 min-h-0 p-2">
+              <div ref={overlayBoxRef} className="relative w-full h-full flex items-center justify-center">
+                {overlaySize.width > 0 && overlaySize.height > 0 && (
+                  <div
+                    ref={overlayFrameRef}
+                    className="relative select-none touch-none cursor-ew-resize"
+                    style={{ width: overlaySize.width, height: overlaySize.height }}
+                    onPointerDown={event => {
+                      if (event.button !== 0) return;
+                      overlayDraggingRef.current = true;
+                      event.currentTarget.setPointerCapture?.(event.pointerId);
+                      setOverlayFromClientX(event.clientX);
+                    }}
+                    onPointerMove={event => {
+                      if (overlayDraggingRef.current) setOverlayFromClientX(event.clientX);
+                    }}
+                    onPointerUp={event => {
+                      overlayDraggingRef.current = false;
+                      event.currentTarget.releasePointerCapture?.(event.pointerId);
+                    }}
+                    onPointerCancel={event => {
+                      overlayDraggingRef.current = false;
+                      event.currentTarget.releasePointerCapture?.(event.pointerId);
+                    }}
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={target.url}
+                      alt={target.label}
+                      onLoad={event => {
+                        const { naturalWidth, naturalHeight } = event.currentTarget;
+                        if (naturalWidth > 0 && naturalHeight > 0) {
+                          setTargetNatural({ url: target.url, width: naturalWidth, height: naturalHeight });
+                        }
+                      }}
+                      className="absolute inset-0 w-full h-full object-contain pointer-events-none select-none"
+                    />
+                    {showBoxes && boxes && boxes.length > 0 && <BoundingBoxOverlay boxes={boxes} />}
+                    <div
+                      className="absolute inset-0 overflow-hidden pointer-events-none"
+                      style={{ clipPath: `inset(0 0 0 ${overlay}%)` }}
+                    >
+                      {/* eslint-disable-next-line @next/next/no-img-element */}
+                      <img
+                        src={result.url}
+                        alt={result.label}
+                        className="absolute inset-0 w-full h-full object-cover pointer-events-none select-none"
+                      />
+                    </div>
+                    <div
+                      className="absolute top-0 bottom-0 w-px bg-white/80 pointer-events-none"
+                      style={{ left: `${overlay}%` }}
+                    />
+                  </div>
+                )}
               </div>
             </div>
             <div className="shrink-0 px-3 pb-2">
