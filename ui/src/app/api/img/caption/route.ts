@@ -2,6 +2,7 @@ import { NextResponse } from 'next/server';
 import fs from 'fs';
 import { getDatasetsRoot } from '@/server/settings';
 import { invalidateDatasetStatsCache } from '@/server/datasetStats';
+import { invalidateCaptionIndex } from '@/server/captionIndex';
 
 export async function POST(request: Request) {
   try {
@@ -26,6 +27,9 @@ export async function POST(request: Request) {
     // save caption to file
     await fs.promises.writeFile(captionPath, caption);
     invalidateDatasetStatsCache();
+    // The evaluation browser caches captions for search; make an edit visible
+    // immediately instead of waiting for its TTL.
+    invalidateCaptionIndex();
 
     return NextResponse.json({ success: true });
   } catch (error) {

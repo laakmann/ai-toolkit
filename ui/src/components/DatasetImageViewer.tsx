@@ -29,6 +29,8 @@ interface Props {
   refreshImages?: () => void;
   onCaptionSaved?: (imgPath: string, caption: string) => void;
   captionExt?: string;
+  /** Evaluation uses this to edit captions without exposing dataset deletion. */
+  hideDelete?: boolean;
 }
 
 export default function DatasetImageViewer({
@@ -38,6 +40,7 @@ export default function DatasetImageViewer({
   refreshImages,
   onCaptionSaved,
   captionExt = 'txt',
+  hideDelete = false,
 }: Props) {
   const [mounted, setMounted] = useState(false);
   const [isOpen, setIsOpen] = useState(Boolean(imgPath));
@@ -218,7 +221,7 @@ export default function DatasetImageViewer({
   }, [currentIndex, imageList.length, setImageAtIndex]);
 
   const handleDelete = useCallback(() => {
-    if (!imgPath) return;
+    if (hideDelete || !imgPath) return;
     openConfirm({
       title: 'Delete Image',
       message: `Are you sure you want to delete this image? This action cannot be undone.`,
@@ -237,7 +240,7 @@ export default function DatasetImageViewer({
           });
       },
     });
-  }, [imgPath, onChange, refreshImages]);
+  }, [imgPath, onChange, refreshImages, hideDelete]);
 
   // Mutate the caption JSON's element array, updating the textarea ONLY (no
   // network). Persisting happens via the Save button / nav auto-save. Returns
@@ -303,7 +306,6 @@ export default function DatasetImageViewer({
         return;
       }
       if (isTyping) return;
-
       switch (event.key) {
         case 'ArrowLeft':
         case 'ArrowUp':
@@ -318,7 +320,7 @@ export default function DatasetImageViewer({
           // With boxes shown, Delete removes the selected box (never the image).
           if (showBoxes) {
             if (selectedBoxIndex != null) handleDeleteBox(selectedBoxIndex);
-          } else {
+          } else if (!hideDelete) {
             handleDelete();
           }
           break;
@@ -328,7 +330,7 @@ export default function DatasetImageViewer({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onCancel, handlePrev, handleNext, handleDelete, showBoxes, selectedBoxIndex, handleDeleteBox]);
+  }, [isOpen, onCancel, handlePrev, handleNext, handleDelete, showBoxes, selectedBoxIndex, handleDeleteBox, hideDelete]);
 
   // Touch swipe navigation
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
@@ -500,11 +502,13 @@ export default function DatasetImageViewer({
                           </a>
                         </MenuItem>
                       )}
-                      <MenuItem>
-                        <div className="cursor-pointer px-4 py-1 hover:bg-gray-800 rounded" onClick={handleDelete}>
-                          Delete Image
-                        </div>
-                      </MenuItem>
+                      {!hideDelete && (
+                        <MenuItem>
+                          <div className="cursor-pointer px-4 py-1 hover:bg-gray-800 rounded" onClick={handleDelete}>
+                            Delete Image
+                          </div>
+                        </MenuItem>
+                      )}
                     </MenuItems>
                   </Menu>
                 </div>

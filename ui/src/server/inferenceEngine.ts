@@ -80,3 +80,32 @@ export async function resolveEngine(jobId?: string | null): Promise<EngineHandle
   if (jobId) return handles.find(h => h.jobId === jobId) || null;
   return handles.find(h => h.endpoint) || handles[0] || null;
 }
+
+/**
+ * Folders the inference engine may write generated images into. A custom
+ * `engine.output_folder` is published in engine.json; otherwise the default is
+ * `<jobFolder>/outputs`. Callers use this to validate that a client-supplied
+ * result path really came from the engine before copying it.
+ */
+export async function getEngineOutputRoots(): Promise<string[]> {
+  const trainingFolder = path.resolve(await getTrainingFolder());
+  const inferenceJobs = await prisma.job.findMany({
+    where: { job_type: 'inference' },
+    select: { name: true },
+  });
+  const roots: string[] = [];
+  for (const inferenceJob of inferenceJobs) {
+    const jobFolder = path.join(trainingFolder, inferenceJob.name);
+    let outputRoot = path.join(jobFolder, 'outputs');
+    try {
+      const endpoint = JSON.parse(await fs.promises.readFile(path.join(jobFolder, 'engine.json'), 'utf8'));
+      if (typeof endpoint?.output_folder === 'string' && endpoint.output_folder) {
+        outputRoot = endpoint.output_folder;
+      }
+    } catch {
+      // no engine running, or it never published: the default layout applies
+    }
+    roots.push(path.resolve(outputRoot));
+  }
+  return Array.from(new Set(roots));
+}

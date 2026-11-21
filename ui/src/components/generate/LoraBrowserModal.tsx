@@ -5,6 +5,7 @@ import { ChevronDown, ChevronRight, Cloud, FolderOpen, Loader2, Search, Upload, 
 import { Modal } from '@/components/Modal';
 import { apiClient } from '@/utils/api';
 import { CloudLora } from '@/types';
+import { loraDisplayLabel } from '@/helpers/evaluation';
 
 export interface LoraPick {
   path: string;
@@ -204,8 +205,8 @@ export default function LoraBrowserModal({ isOpen, onClose, onPick, cloudLoras }
     onPick({
       path: f.path,
       name: jobName
-        ? `${jobName} / ${f.name.replace(/\.safetensors$/, '')}`
-        : (f.relpath || f.name).replace(/\.safetensors$/, ''),
+        ? loraDisplayLabel(f.path, `${jobName} / ${f.name}`)
+        : loraDisplayLabel(f.path, f.relpath || f.name),
     });
     onClose();
   };
@@ -328,7 +329,9 @@ export default function LoraBrowserModal({ isOpen, onClose, onPick, cloudLoras }
                               className="w-full flex items-center gap-2 px-2 py-1 rounded text-xs text-left hover:bg-blue-900/40"
                               title={f.path}
                             >
-                              <span className="truncate flex-1 font-mono">{f.name}</span>
+                              <span className="truncate flex-1 font-mono" title={f.path}>
+                                {loraDisplayLabel(f.path, f.name)}
+                              </span>
                               <span className="text-gray-500 shrink-0">{fmtSize(f.size)}</span>
                               <span className="text-gray-600 shrink-0 hidden sm:inline">{fmtDate(f.mtime)}</span>
                             </button>

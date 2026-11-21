@@ -1,8 +1,10 @@
 'use client';
 
 import { useState, use } from 'react';
+import Link from 'next/link';
 import { FaChevronLeft } from 'react-icons/fa';
 import { MdDashboard, MdImage, MdShowChart, MdCode, MdExtension, MdNotes } from 'react-icons/md';
+import { FlaskConical } from 'lucide-react';
 import { Button } from '@headlessui/react';
 import { TopBar, MainContent } from '@/components/layout';
 import useJob from '@/hooks/useJob';
@@ -122,6 +124,15 @@ export default function JobPage({ params }: { params: { jobID: string } }) {
           <h1 className="text-base sm:text-lg truncate">{title}</h1>
         </div>
         <div className="flex-1"></div>
+        {job && (
+          <Link
+            href={`/evaluate?job=${encodeURIComponent(job.id)}`}
+            className="mr-1 sm:mr-2 px-2 py-1 rounded-md text-xs text-gray-300 hover:bg-gray-800 hover:text-gray-100 flex items-center gap-1"
+            title="Compare this job's checkpoints on its dataset images"
+          >
+            <FlaskConical className="w-4 h-4" /> Evaluate
+          </Link>
+        )}
         {job && (
           <JobActionBar
             job={job}

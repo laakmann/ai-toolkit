@@ -1,0 +1,104 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  aspectLabel,
+  canonicalPrompt,
+  exactSizeForTarget,
+  expandBatch,
+  loraDisplayLabel,
+  promptsMatch,
+  sizeForAspect,
+} from '../ui/src/helpers/evaluation.ts';
+import { captionPreview, flattenCaptionText } from '../ui/src/helpers/captionText.ts';
+
+test('aspect labels reduce common ratios and fall back to a decimal', () => {
+  assert.equal(aspectLabel(1536, 1024), '3:2');
+  assert.equal(aspectLabel(1920, 1080), '16:9');
+  assert.equal(aspectLabel(1024, 1024), '1:1');
+  assert.equal(aspectLabel(1000, 333), '3.00:1');
+  assert.equal(aspectLabel(null, 1024), '—');
+});
+
+test('sizeForAspect keeps the ratio near one megapixel and the model multiple', () => {
+  const wide = sizeForAspect(1536, 1024);
+  assert.equal(wide.width % 16, 0);
+  assert.equal(wide.height % 16, 0);
+  assert.ok(Math.abs(wide.width / wide.height - 1.5) < 0.02);
+  assert.ok(Math.abs(wide.width * wide.height - 1024 * 1024) < 120_000);
+
+  const tall = sizeForAspect(1024, 1536);
+  assert.ok(tall.height > tall.width);
+  assert.equal(tall.width % 16, 0);
+  assert.equal(tall.height % 16, 0);
+
+  assert.deepEqual(sizeForAspect(0, 0), { width: 1024, height: 1024 });
+});
+
+test('exact size rounds down to the model divisibility', () => {
+  assert.deepEqual(exactSizeForTarget(1535, 1023, 16), { width: 1520, height: 1008 });
+  assert.deepEqual(exactSizeForTarget(7, 3, 16), { width: 16, height: 16 });
+});
+
+test('canonical prompts ignore JSON key order and pretty printing', () => {
+  const compact = '{"b":2,"a":{"d":4,"c":3}}';
+  const pretty = `{
+    "a": {
+      "c": 3,
+      "d": 4
+    },
+    "b": 2
+  }`;
+  assert.equal(canonicalPrompt(compact), canonicalPrompt(pretty));
+  assert.equal(promptsMatch(compact, pretty), true);
+  assert.equal(promptsMatch('a cat', 'a   cat'), true);
+  assert.equal(promptsMatch('a cat', 'a dog'), false);
+});
+
+test('batch expansion is image-major', () => {
+  const images = [
+    { path: '/a.png', prompt: 'a' },
+    { path: '/b.png', prompt: 'b' },
+  ];
+  const checkpoints = [
+    { path: '/s500.safetensors', step: 500, label: 'Step 500' },
+    { path: '/s1000.safetensors', step: 1000, label: 'Step 1,000' },
+  ];
+  const items = expandBatch(images, checkpoints);
+  assert.equal(items.length, 4);
+  assert.equal(items[0].image.path, '/a.png');
+  assert.equal(items[0].checkpoint.step, 500);
+  assert.equal(items[1].checkpoint.step, 1000);
+  assert.equal(items[2].image.path, '/b.png');
+});
+
+test('checkpoint labels drop the filename and keep the step', () => {
+  assert.equal(
+    loraDisplayLabel('/output/lora-development/lora-development_000004000.safetensors'),
+    'lora-development · Step 4,000',
+  );
+  assert.equal(
+    loraDisplayLabel('/output/lora-development/lora-development_000001000_LoRA.safetensors'),
+    'lora-development · Step 1,000 (named LoRA)',
+  );
+  assert.equal(loraDisplayLabel('/models/loras/style.safetensors', 'style'), 'style');
+});
+
+test('caption flattening exposes structured descriptions without bbox numbers', () => {
+  const caption = JSON.stringify({
+    high_level_description: 'A woman at a cafe',
+    style_description: { medium: 'photograph', lighting: 'soft window light' },
+    compositional_deconstruction: {
+      elements: [
+        { type: 'obj', bbox: [10, 20, 300, 400], desc: 'woman in a grey sweater' },
+        { type: 'text', bbox: [700, 100, 760, 900], text: 'OPEN' },
+      ],
+    },
+  });
+  const flat = flattenCaptionText(caption);
+  assert.match(flat, /A woman at a cafe/);
+  assert.match(flat, /soft window light/);
+  assert.match(flat, /woman in a grey sweater/);
+  assert.match(flat, /OPEN/);
+  assert.doesNotMatch(flat, /\b300\b/);
+  assert.ok(captionPreview(caption).length <= 220);
+});

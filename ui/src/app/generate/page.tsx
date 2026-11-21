@@ -33,6 +33,7 @@ import { stopJob } from '@/utils/jobs';
 import useGPUInfo from '@/hooks/useGPUInfo';
 import usePollLoop from '@/hooks/usePollLoop';
 import { encodeFilePathForUrl, objToTags, tagsToObj } from '@/utils/basic';
+import { loraDisplayLabel } from '@/helpers/evaluation';
 import { latentToImage, payloadToFloat32, readEngineFrames, PreviewInfo } from '@/utils/engineStream';
 import {
   authHeaders,
@@ -1226,7 +1227,7 @@ function GeneratePageInner() {
                             className={`text-xs truncate flex-1 ${l.disabled ? 'text-gray-500 line-through' : 'text-gray-200'}`}
                             title={l.path}
                           >
-                            {l.name}
+                            {loraDisplayLabel(l.path, l.name)}
                           </span>
                           <input
                             type="number"

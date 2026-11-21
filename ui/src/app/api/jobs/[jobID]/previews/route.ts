@@ -3,6 +3,7 @@ import path from 'path';
 import fs from 'fs';
 import prisma from '@/server/prisma';
 import { getTrainingFolder } from '@/server/settings';
+import { getEngineOutputRoots } from '@/server/inferenceEngine';
 import { encodeFilePathForUrl } from '@/utils/basic';
 
 /**
@@ -83,26 +84,10 @@ export async function POST(request: NextRequest, { params }: { params: Promise<{
   if (!job) return NextResponse.json({ error: 'Job not found' }, { status: 404 });
 
   const trainingFolder = path.resolve(await getTrainingFolder());
-  const inferenceJobs = await prisma.job.findMany({
-    where: { job_type: 'inference' },
-    select: { name: true },
-  });
   // The engine publishes its actual output folder in engine.json; a custom
-  // `engine.output_folder` would otherwise make a valid path look foreign.
-  const outputRoots: string[] = [];
-  for (const inferenceJob of inferenceJobs) {
-    const jobFolder = path.join(trainingFolder, inferenceJob.name);
-    let outputRoot = path.join(jobFolder, 'outputs');
-    try {
-      const endpoint = JSON.parse(await fs.promises.readFile(path.join(jobFolder, 'engine.json'), 'utf8'));
-      if (typeof endpoint?.output_folder === 'string' && endpoint.output_folder) {
-        outputRoot = endpoint.output_folder;
-      }
-    } catch {
-      // no engine running, or it never published: the default layout applies
-    }
-    outputRoots.push(path.resolve(outputRoot));
-  }
+  // `engine.output_folder` would otherwise make a valid preview source look
+  // foreign.
+  const outputRoots = await getEngineOutputRoots();
 
   const resolvedSource = path.resolve(sourcePath);
   const allowedRoot = outputRoots.find(root => resolvedSource.startsWith(root + path.sep));
