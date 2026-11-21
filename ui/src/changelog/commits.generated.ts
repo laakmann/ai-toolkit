@@ -5,12 +5,14 @@ import type { ChangelogCommit, ChangelogRange } from './types';
 export const CHANGELOG_BASE: ChangelogRange = {
   baseCommit: "4a7f28532ed6fe81d9f8c00718878bb3b8739015",
   baseVersion: "0.13.42",
-  headCommit: "66f812773476e34844577b861f62e4d22e79dbc5",
+  headCommit: "e13234872898f02c826c5a3dc6a206d6934e6f67",
   branch: "test",
   generatedAt: "2026-11-21",
 };
 
 export const CHANGELOG_COMMITS: ChangelogCommit[] = [
+  { hash: "e13234872898f02c826c5a3dc6a206d6934e6f67", shortHash: "e1323487", date: "2026-11-21", type: "fix", scope: "evaluate", subject: "use the computed aspect size for generate and queue" },
+  { hash: "3109de75385883fac19f28058052b4840a7813be", shortHash: "3109de75", date: "2026-11-21", type: "chore", scope: "changelog", subject: "include the evaluation follow-up fixes" },
   { hash: "66f812773476e34844577b861f62e4d22e79dbc5", shortHash: "66f81277", date: "2026-11-21", type: "fix", scope: "evaluate", subject: "reveal a batch result's image when opening it from history" },
   { hash: "189c9d95fb2e6631950f8dc61615db32bc852752", shortHash: "189c9d95", date: "2026-11-21", type: "fix", scope: "evaluate", subject: "clear stale job data and reject empty batch prompts" },
   { hash: "507218b12805830765dac478a3c7345294c1d094", shortHash: "507218b1", date: "2026-11-21", type: "fix", scope: "evaluate", subject: "show engine startup state and generation progress" },
