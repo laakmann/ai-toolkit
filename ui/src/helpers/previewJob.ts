@@ -60,6 +60,8 @@ export interface PreviewSupport {
 // switches that LoRA on for the negative CFG pass of every sample
 // (ideogram4/src/pipeline.py), so dropping it changes the guidance baseline and
 // makes previews look worse than the samples they are compared against.
+// FORK(id4-preview): matches the `generate` override in the diffusion_models UI
+// entry; remove both when upstream handles Ideogram 4's sampling-time LoRA.
 export const TRAINING_ONLY_MODEL_KEYS = [
   'assistant_lora_path',
   'inference_lora_path',

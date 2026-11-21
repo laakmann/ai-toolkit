@@ -188,8 +188,13 @@ export const jobTypeOptions: JobTypeOption[] = [
 
 const MODEL_PREFIX = 'config.process[0].model.';
 const SAMPLE_PREFIX = 'config.process[0].sample';
-// training-only model settings: the training adapter (e.g. Z-Image Turbo's
-// de-distill LoRA) and the unconditional LoRA must not load for inference
+// Model settings the Generate page must not inherit from the training defaults:
+// the training adapter (e.g. Z-Image Turbo's de-distill LoRA), the unconditional
+// CFG LoRA, and inference-only helper LoRAs.
+//
+// Ideogram 4's unconditional LoRA is a sampling-time component, so that arch
+// re-adds it through its own `generate.model` override (FORK(id4-generate) in
+// extensions_built_in/diffusion_models/ui.tsx) rather than loosening this list.
 const TRAINING_ONLY_MODEL_KEYS = new Set(['assistant_lora_path', 'unconditional_lora_path', 'inference_lora_path']);
 
 /** What the Generate page sends the inference engine for an arch: ModelConfig

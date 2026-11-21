@@ -305,6 +305,18 @@ function GeneratePageInner() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [archs]);
 
+  // FORK(id4-generate): model state persisted before Ideogram 4's sampling-time
+  // unconditional LoRA reached the arch defaults has no way to gain it short of
+  // re-selecting the model. Add just that key once; the user's other model
+  // settings are left untouched. Remove with the matching override in the
+  // diffusion_models UI entry.
+  useEffect(() => {
+    if (!archs.length || arch !== 'ideogram4' || model.unconditional_lora_path) return;
+    const path = archs.find(a => a.arch === 'ideogram4')?.model?.unconditional_lora_path;
+    if (typeof path !== 'string' || !path) return;
+    setModel(current => ({ ...current, unconditional_lora_path: path }));
+  }, [archs, arch, model.unconditional_lora_path]);
+
   const archOptions = useMemo(() => {
     const groups: { [k: string]: { value: string; label: string }[] } = {};
     for (const a of archs) {

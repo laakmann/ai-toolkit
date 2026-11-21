@@ -12,6 +12,13 @@ import {
 const defaultNameOrPath = "";
 const defaultLinearRank = 32;
 
+// FORK(id4-generate): Ideogram 4's negative-CFG LoRA is a sampling-time
+// component, not a training-only adapter. It is shared by the training defaults
+// and the Generate override below. Remove the `generate` override when upstream
+// Generate handles Ideogram 4 itself.
+const ideogram4UnconditionalLora =
+  "ostris/ideogram_4_unconditional_lora/ideogram_4_unconditional_lora_r16.safetensors";
+
 // MOSS-Image edit LoRAs need the companion custom nodes in ComfyUI
 const mossImageEditNotes = (
   <p>
@@ -2613,9 +2620,20 @@ export const AI_TOOLKIT_UI_MODELS: ModelArch[] = [
         defaultSampleConfig,
       ],
       "config.process[0].model.unconditional_lora_path": [
-        "ostris/ideogram_4_unconditional_lora/ideogram_4_unconditional_lora_r16.safetensors",
+        ideogram4UnconditionalLora,
         undefined,
       ],
+    },
+    // FORK(id4-generate): the generic Generate defaults drop the unconditional
+    // CFG LoRA as training-only and force convrot8. Ideogram 4 keeps that LoRA
+    // on for the negative pass of every sample, and its training default is
+    // qfloat8. Delete this block when upstream wires Ideogram 4 into Generate.
+    generate: {
+      model: {
+        unconditional_lora_path: ideogram4UnconditionalLora,
+        qtype: "qfloat8",
+        qtype_te: "qfloat8",
+      },
     },
     disableSections: ["network.conv"],
     additionalSections: [
