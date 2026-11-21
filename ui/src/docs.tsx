@@ -456,6 +456,7 @@ const docs: { [key: string]: ConfigDoc } = {
         for the added samples per epoch.
       </>
     ),
+    href: '/docs?a=dataset-influence',
   },
   'datasets.timestep_weights': {
     title: 'Timestep Weights',
@@ -477,6 +478,7 @@ const docs: { [key: string]: ConfigDoc } = {
         mixes samples from multiple datasets.
       </>
     ),
+    href: '/docs?a=dataset-influence',
   },
   'dataset.content_or_style': {
     title: 'Timestep Bias',
