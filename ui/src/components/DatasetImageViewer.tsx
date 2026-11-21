@@ -31,6 +31,15 @@ interface Props {
   captionExt?: string;
   /** Evaluation uses this to edit captions without exposing dataset deletion. */
   hideDelete?: boolean;
+  /**
+   * `dataset` (default) reads and writes the caption file next to the image.
+   * `prompt` is a local draft: it seeds from `initialCaption`, hands edits back
+   * through `onCaptionSaved`, and never touches the dataset. Evaluate uses it so
+   * the box editor can shape a prompt without altering training data.
+   */
+  mode?: 'dataset' | 'prompt';
+  /** Seed text for `mode="prompt"`; ignored in dataset mode. */
+  initialCaption?: string;
 }
 
 export default function DatasetImageViewer({
@@ -41,7 +50,11 @@ export default function DatasetImageViewer({
   onCaptionSaved,
   captionExt = 'txt',
   hideDelete = false,
+  mode = 'dataset',
+  initialCaption = '',
 }: Props) {
+  const isPromptDraft = mode === 'prompt';
+  const allowDelete = !hideDelete && !isPromptDraft;
   const [mounted, setMounted] = useState(false);
   const [isOpen, setIsOpen] = useState(Boolean(imgPath));
   const [caption, setCaption] = useState<string>('');
@@ -54,6 +67,10 @@ export default function DatasetImageViewer({
   const savedCaptionRef = useRef<string>('');
   const currentImgPathRef = useRef<string | null>(null);
   const captionAbortRef = useRef<AbortController | null>(null);
+  // Seed only when the editor opens (imgPath changes) so a parent prompt update
+  // from saving the draft does not overwrite what is being edited.
+  const initialCaptionRef = useRef(initialCaption);
+  initialCaptionRef.current = initialCaption;
 
   const isIdeogram = useMemo(() => isIdeogramCaption(caption), [caption]);
 
@@ -108,7 +125,13 @@ export default function DatasetImageViewer({
   const saveCaptionForPath = useCallback(
     (path: string, value: string, prevSaved: string) => {
       const trimmed = value.trim();
-      if (trimmed === prevSaved.trim()) return;
+      if (!path || trimmed === prevSaved.trim()) return;
+      if (isPromptDraft) {
+        // Draft mode: the prompt state is the only destination. No dataset write.
+        if (currentImgPathRef.current === path) setSavedCaption(trimmed);
+        onCaptionSaved?.(path, trimmed);
+        return;
+      }
       apiClient
         .post('/api/img/caption', { imgPath: path, caption: trimmed, ext: captionExt })
         .then(() => {
@@ -121,7 +144,7 @@ export default function DatasetImageViewer({
           console.error('Error saving caption:', error);
         });
     },
-    [onCaptionSaved, captionExt],
+    [isPromptDraft, onCaptionSaved, captionExt],
   );
 
   // Stable handle to the latest saveCaptionForPath so the fetch effect doesn't
@@ -149,6 +172,16 @@ export default function DatasetImageViewer({
       setCaption('');
       setSavedCaption('');
       setIsCaptionLoaded(false);
+      return;
+    }
+
+    if (isPromptDraft) {
+      // The prompt is the source of truth: seed from the parent instead of the
+      // caption file. No request means nothing can be written by accident.
+      const seed = initialCaptionRef.current;
+      setCaption(seed);
+      setSavedCaption(seed);
+      setIsCaptionLoaded(true);
       return;
     }
 
@@ -185,7 +218,9 @@ export default function DatasetImageViewer({
     return () => {
       controller.abort();
     };
-  }, [imgPath, captionExt]);
+    // `isPromptDraft` changes the whole load path, so it belongs here; the seed
+    // itself is read from a ref and must not re-seed while the user types.
+  }, [imgPath, captionExt, isPromptDraft]);
 
   // Save any pending caption when the viewer fully unmounts
   useEffect(() => {
@@ -221,7 +256,7 @@ export default function DatasetImageViewer({
   }, [currentIndex, imageList.length, setImageAtIndex]);
 
   const handleDelete = useCallback(() => {
-    if (hideDelete || !imgPath) return;
+    if (!allowDelete || !imgPath) return;
     openConfirm({
       title: 'Delete Image',
       message: `Are you sure you want to delete this image? This action cannot be undone.`,
@@ -240,7 +275,7 @@ export default function DatasetImageViewer({
           });
       },
     });
-  }, [imgPath, onChange, refreshImages, hideDelete]);
+  }, [imgPath, onChange, refreshImages, allowDelete]);
 
   // Mutate the caption JSON's element array, updating the textarea ONLY (no
   // network). Persisting happens via the Save button / nav auto-save. Returns
@@ -320,7 +355,7 @@ export default function DatasetImageViewer({
           // With boxes shown, Delete removes the selected box (never the image).
           if (showBoxes) {
             if (selectedBoxIndex != null) handleDeleteBox(selectedBoxIndex);
-          } else if (!hideDelete) {
+          } else if (allowDelete) {
             handleDelete();
           }
           break;
@@ -330,7 +365,7 @@ export default function DatasetImageViewer({
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onCancel, handlePrev, handleNext, handleDelete, showBoxes, selectedBoxIndex, handleDeleteBox, hideDelete]);
+  }, [isOpen, onCancel, handlePrev, handleNext, handleDelete, showBoxes, selectedBoxIndex, handleDeleteBox, allowDelete]);
 
   // Touch swipe navigation
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
@@ -502,7 +537,7 @@ export default function DatasetImageViewer({
                           </a>
                         </MenuItem>
                       )}
-                      {!hideDelete && (
+                      {allowDelete && (
                         <MenuItem>
                           <div className="cursor-pointer px-4 py-1 hover:bg-gray-800 rounded" onClick={handleDelete}>
                             Delete Image
@@ -526,6 +561,12 @@ export default function DatasetImageViewer({
                   {currentIndex >= 0 ? `${currentIndex + 1} / ${imageList.length}` : ''}
                 </div>
               </div>
+              {isPromptDraft && (
+                <div className="rounded border border-sky-900/70 bg-sky-950/40 px-2 py-1.5 text-[11px] text-sky-100">
+                  <span className="font-semibold">Prompt draft</span>
+                  <span className="text-sky-300/90"> — the dataset caption is not modified.</span>
+                </div>
+              )}
               {isCaptionLoaded && caption.trim() === '' && (
                 <select
                   className="w-full bg-gray-900 border border-gray-700 text-gray-100 text-sm rounded p-2 outline-none focus:ring-0 focus:outline-none"
@@ -556,16 +597,18 @@ export default function DatasetImageViewer({
                   onToggleDrawing={() => setIsDrawing(d => !d)}
                   onSave={saveCaption}
                   isDirty={!isCaptionCurrent}
+                  saveLabel={isPromptDraft ? 'Use in prompt' : undefined}
+                  savedLabel={isPromptDraft ? 'In prompt' : undefined}
                 />
               ) : (
                 <div
-                  className={classNames('flex-1 min-h-[8rem] rounded border-2 bg-gray-900 transition-colors', {
+                  className={classNames('flex flex-col flex-1 min-h-[8rem] rounded border-2 bg-gray-900 transition-colors', {
                     'border-blue-500': !isCaptionCurrent,
                     'border-gray-700': isCaptionCurrent,
                   })}
                 >
                   <textarea
-                    className="w-full h-full bg-transparent text-gray-100 text-sm p-2 resize-none outline-none focus:ring-0 focus:outline-none"
+                    className="w-full flex-1 bg-transparent text-gray-100 text-sm p-2 resize-none outline-none focus:ring-0 focus:outline-none"
                     placeholder={isCaptionLoaded ? 'Add a caption...' : 'Loading caption...'}
                     value={caption}
                     onChange={e => setCaption(e.target.value)}
@@ -573,6 +616,19 @@ export default function DatasetImageViewer({
                     onBlur={saveCaption}
                     disabled={!isCaptionLoaded}
                   />
+                  {isPromptDraft && (
+                    <button
+                      type="button"
+                      onClick={saveCaption}
+                      disabled={isCaptionCurrent}
+                      className={classNames('mt-2 w-full rounded px-3 py-1.5 text-xs font-medium border transition-colors', {
+                        'bg-sky-600 border-sky-500 text-white hover:bg-sky-500': !isCaptionCurrent,
+                        'border-gray-700 text-gray-500 cursor-default': isCaptionCurrent,
+                      })}
+                    >
+                      {isCaptionCurrent ? 'In prompt' : 'Use in prompt'}
+                    </button>
+                  )}
                 </div>
               )}
             </div>

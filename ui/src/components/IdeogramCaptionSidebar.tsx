@@ -233,6 +233,9 @@ interface Props {
   onToggleDrawing: () => void;
   onSave: () => void;
   isDirty: boolean;
+  /** Override the header button text (Evaluate's prompt draft mode). */
+  saveLabel?: string;
+  savedLabel?: string;
 }
 
 export default function IdeogramCaptionSidebar({
@@ -244,6 +247,8 @@ export default function IdeogramCaptionSidebar({
   onToggleDrawing,
   onSave,
   isDirty,
+  saveLabel = 'Save',
+  savedLabel = 'Saved',
 }: Props) {
   const [showRaw, setShowRaw] = useState(false);
 
@@ -379,7 +384,7 @@ export default function IdeogramCaptionSidebar({
             'border-gray-700 text-gray-500 cursor-default': !isDirty,
           })}
         >
-          {isDirty ? 'Save' : 'Saved'}
+          {isDirty ? saveLabel : savedLabel}
         </button>
       </div>
 

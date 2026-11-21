@@ -199,7 +199,7 @@ function EvaluatePageInner() {
   const [sourcePrompt, setSourcePrompt] = useState('');
   const [prompt, setPrompt] = useState('');
   const [captionRefresh, setCaptionRefresh] = useState(0);
-  const [captionViewerPath, setCaptionViewerPath] = useState<string | null>(null);
+  const [promptEditorPath, setPromptEditorPath] = useState<string | null>(null);
   const lastCaptionImageRef = useRef<string | null>(null);
   const lastCaptionRef = useRef('');
   const promptRef = useRef(prompt);
@@ -547,7 +547,11 @@ function EvaluatePageInner() {
   }, [targetWidth, targetHeight, sizeMode, megapixels, sizeMultiple, sample.width, sample.height]);
 
   const promptModified = !promptsMatch(caption, prompt);
-  const targetBoxes = useMemo(() => parseBoundingBoxes(caption), [caption]);
+  const promptBoxes = useMemo(() => parseBoundingBoxes(prompt), [prompt]);
+  const captionBoxes = useMemo(() => parseBoundingBoxes(caption), [caption]);
+  // The prompt is what the engine sees, so prefer its boxes; fall back to the
+  // dataset caption for plain-text prompts that never carried any.
+  const targetBoxes = promptBoxes ?? captionBoxes;
 
   // ---- runs ---------------------------------------------------------------
   useEffect(() => {
@@ -1254,16 +1258,12 @@ function EvaluatePageInner() {
     });
   };
 
-  // ---- caption viewer -----------------------------------------------------
-  const handleCaptionSaved = (imgPath: string, nextCaption: string) => {
+  // ---- prompt draft editor ------------------------------------------------
+  // Evaluate only ever edits the prompt. The editor is opened in `prompt` mode,
+  // so nothing here can write to the dataset caption.
+  const handlePromptDraftSaved = (imgPath: string, nextPrompt: string) => {
     if (imgPath !== selectedImage?.path) return;
-    setCaption(nextCaption);
-    setSourcePrompt(nextCaption);
-    if (promptsMatch(prompt, caption)) setPrompt(nextCaption);
-    setCaptionRefresh(value => value + 1);
-    // Re-run the search index query so the caption preview and search text
-    // reflect the edit; selection is preserved by visibleSelection().
-    setImagesRefresh(value => value + 1);
+    setPrompt(nextPrompt);
   };
 
   // ---- URL ---------------------------------------------------------------
@@ -1521,11 +1521,11 @@ function EvaluatePageInner() {
                 </span>
                 <button
                   type="button"
-                  onClick={() => setCaptionViewerPath(selectedImage.path)}
+                  onClick={() => setPromptEditorPath(selectedImage.path)}
                   className="flex items-center gap-1 text-gray-400 hover:text-gray-100"
-                  title="Edit the dataset caption and Ideogram boxes"
+                  title="Edit the prompt and bounding boxes (draft only)"
                 >
-                  <Pencil className="w-3 h-3" /> Caption
+                  <Pencil className="w-3 h-3" /> Prompt
                 </button>
               </div>
 
@@ -1655,7 +1655,7 @@ function EvaluatePageInner() {
                   hasImage={!!selectedImage}
                   warnings={context?.support.warnings || []}
                   reason={context?.support.reason || null}
-                  onEditCaption={() => selectedImage && setCaptionViewerPath(selectedImage.path)}
+                  onEditPrompt={() => selectedImage && setPromptEditorPath(selectedImage.path)}
                 />
               )}
 
@@ -1720,11 +1720,14 @@ function EvaluatePageInner() {
                 <div className="space-y-2">
                   <div className="rounded border border-gray-800 bg-gray-900/50 p-2 text-[11px] text-gray-400">
                     <div className="flex items-center justify-between">
-                      <span className="font-semibold uppercase tracking-wide text-gray-400">Dataset caption</span>
-                      <span>{targetBoxes?.length || 0} boxes</span>
+                      <span className="font-semibold uppercase tracking-wide text-gray-400">
+                        Dataset caption (read-only)
+                      </span>
+                      <span>{captionBoxes?.length || 0} boxes</span>
                     </div>
                     <p className="mt-1 text-[10px] text-gray-600">
-                      Edits write to the dataset caption. The prompt stays independent until you copy it.
+                      Evaluate never edits the dataset. Open the prompt draft to change what this run uses; the
+                      caption file is left untouched.
                     </p>
                   </div>
                   <textarea
@@ -1738,11 +1741,11 @@ function EvaluatePageInner() {
                   <div className="flex flex-wrap gap-1.5">
                     <button
                       type="button"
-                      onClick={() => selectedImage && setCaptionViewerPath(selectedImage.path)}
+                      onClick={() => selectedImage && setPromptEditorPath(selectedImage.path)}
                       disabled={!selectedImage}
-                      className="px-2 py-1 rounded bg-gray-800 hover:bg-gray-700 text-[11px] text-gray-200 disabled:opacity-40 flex items-center gap-1"
+                      className="px-2 py-1 rounded bg-sky-700 hover:bg-sky-600 text-[11px] text-white disabled:opacity-40 flex items-center gap-1"
                     >
-                      <Pencil className="w-3 h-3" /> Edit caption &amp; boxes
+                      <Pencil className="w-3 h-3" /> Edit prompt &amp; boxes
                     </button>
                     <button
                       type="button"
@@ -1753,7 +1756,7 @@ function EvaluatePageInner() {
                       disabled={!caption}
                       className="px-2 py-1 rounded bg-gray-800 hover:bg-gray-700 text-[11px] text-gray-200 disabled:opacity-40 flex items-center gap-1"
                     >
-                      <Clipboard className="w-3 h-3" /> Use as prompt
+                      <Clipboard className="w-3 h-3" /> Use caption as prompt
                     </button>
                     <button
                       type="button"
@@ -1765,8 +1768,8 @@ function EvaluatePageInner() {
                   </div>
                   {caption.trim().startsWith('{') && (
                     <p className="text-[10px] text-gray-600">
-                      Ideogram captions open in the box editor automatically. The same panel edits the dataset
-                      caption; use “Use as prompt” when you want the run to follow it.
+                      Ideogram captions carry bounding boxes. The prompt draft opens with them so you can adjust
+                      them for this evaluation; the dataset caption stays as it is.
                     </p>
                   )}
                 </div>
@@ -1837,10 +1840,12 @@ function EvaluatePageInner() {
       />
 
       <DatasetImageViewer
-        imgPath={captionViewerPath}
-        imageList={captionViewerPath ? [captionViewerPath] : []}
-        onChange={setCaptionViewerPath}
-        onCaptionSaved={handleCaptionSaved}
+        imgPath={promptEditorPath}
+        imageList={promptEditorPath ? [promptEditorPath] : []}
+        onChange={setPromptEditorPath}
+        onCaptionSaved={handlePromptDraftSaved}
+        mode="prompt"
+        initialCaption={prompt || caption}
         captionExt={selectedImage?.caption_ext || 'txt'}
         hideDelete
       />

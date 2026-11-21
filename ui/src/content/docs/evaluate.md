@@ -73,7 +73,9 @@ The prompt panel marks the state explicitly: **caption** means the text still ma
 
 Every mode sizes the image area to the largest frame that fits the actual pane, using the target's aspect ratio. The target fills that frame exactly and the result is drawn into the same box, so the two panes cannot drift apart or overflow onto the controls. Because generated sizes are rounded to the model's pixel multiple, a result whose ratio differs slightly from the target is cropped by a fraction of a percent in overlay mode rather than leaving a letterbox band.
 
-If the target caption is Ideogram JSON, its bounding boxes can be shown over the target. The **Caption** tab is a separate mode: it shows the dataset caption and opens the existing box editor only when you choose **Edit caption & boxes**. Saving there writes the dataset caption; it does not silently change the run prompt. **Use as prompt** is the explicit hand-off.
+If the target caption is Ideogram JSON, its bounding boxes can be shown over the target. The **Caption** tab is read-only: it shows the dataset caption, and **Use caption as prompt** is the only hand-off into the run.
+
+Evaluate never writes to the dataset. **Edit prompt & boxes** (in the Caption tab, the comparison header, or the prompt panel) opens the same image and box editor as a **prompt draft**: the text and boxes you change there become this run's prompt, and the caption file next to the image is left untouched. The draft editor is labelled accordingly and its save action reads **Use in prompt**. To start from the caption, copy it in first with **Use caption as prompt**, then edit.
 
 ## Generate, queue, and activity
 

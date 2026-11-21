@@ -40,7 +40,7 @@ interface Props {
   hasImage: boolean;
   warnings: string[];
   reason: string | null;
-  onEditCaption: () => void;
+  onEditPrompt: () => void;
 }
 
 const ModeButton = ({
@@ -100,7 +100,7 @@ export default function RunControls({
   hasImage,
   warnings,
   reason,
-  onEditCaption,
+  onEditPrompt,
 }: Props) {
   const targetLabel =
     targetWidth && targetHeight ? `${targetWidth}×${targetHeight} · ${aspectLabel(targetWidth, targetHeight)}` : 'unknown';
@@ -171,9 +171,9 @@ export default function RunControls({
           </button>
           <button
             type="button"
-            onClick={onEditCaption}
+            onClick={onEditPrompt}
             disabled={!hasImage}
-            title="Edit the dataset caption and Ideogram boxes"
+            title="Open the prompt in the box editor (draft only — the dataset is not modified)"
             className="text-gray-500 hover:text-gray-200 disabled:opacity-30"
           >
             <Tags className="w-3.5 h-3.5" />
