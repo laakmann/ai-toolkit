@@ -4,6 +4,26 @@ export const CHANGELOG_REPO_URL = 'https://github.com/laakmann/ai-toolkit';
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    id: 'evaluate-run-hydration',
+    title: 'Selecting an evaluation result loads the prompt and settings that made it',
+    summary:
+      'Clicking a result in the bottom history strip, the History panel, or Activity → Recently completed now restores that run’s prompt, checkpoint, size, steps, guidance, seed, negative prompt, and trigger mode into the editor.',
+    bullets: [
+      'The prompt panel distinguishes **caption**, **modified from caption**, and **edited since run** states, with an amber border while the form is not faithful to the target caption.',
+      'A **loaded from run** chip names the checkpoint and seed. The **Use settings** action remains available to re-apply a run after editing.',
+      'If the editor contains changes that are not part of the currently loaded run, selecting another run asks before replacing the prompt and settings.',
+      'A deleted checkpoint is detected when hydrating an old run; the form falls back to the base model and says so instead of silently pointing at a missing file.',
+    ],
+    date: '2026-11-21',
+    kind: 'improvement',
+    area: 'ui',
+    commits: ['01d2e41a'],
+    where: [
+      { label: 'Evaluate → history strip / History', href: '/evaluate' },
+      { label: 'Documents → Evaluating checkpoints', href: '/docs?a=evaluate' },
+    ],
+  },
+  {
     id: 'evaluate-queue-datasets-triggers',
     title: 'Evaluate queues prompt variations, preserves aspect at any megapixel size, and runs against base models',
     summary:

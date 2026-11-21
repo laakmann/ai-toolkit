@@ -5,12 +5,14 @@ import type { ChangelogCommit, ChangelogRange } from './types';
 export const CHANGELOG_BASE: ChangelogRange = {
   baseCommit: "4a7f28532ed6fe81d9f8c00718878bb3b8739015",
   baseVersion: "0.13.42",
-  headCommit: "3cb7bf0d4d5e9f031aa261e4657bf40c7b06cc5b",
+  headCommit: "01d2e41a402924d3c7120c8002f779bdb2bacaa1",
   branch: "test",
   generatedAt: "2026-11-21",
 };
 
 export const CHANGELOG_COMMITS: ChangelogCommit[] = [
+  { hash: "01d2e41a402924d3c7120c8002f779bdb2bacaa1", shortHash: "01d2e41a", date: "2026-11-21", type: "feat", scope: "evaluate", subject: "load a selected run into the prompt and settings form" },
+  { hash: "e832d14ff4461187b3e9f271f02a47c3e3005844", shortHash: "e832d14f", date: "2026-11-21", type: "chore", scope: "changelog", subject: "include the evaluate queue startup fix" },
   { hash: "3cb7bf0d4d5e9f031aa261e4657bf40c7b06cc5b", shortHash: "3cb7bf0d", date: "2026-11-21", type: "fix", scope: "evaluate", subject: "start a queued run when the engine becomes ready" },
   { hash: "726e956eadcd1dfbe8a246e03233fb7a0a0a8002", shortHash: "726e956e", date: "2026-11-21", type: "chore", scope: "changelog", subject: "include the evaluate base-model batch fix" },
   { hash: "70c9ef6ba4de65f5318de8160b665adf051ebf34", shortHash: "70c9ef6b", date: "2026-11-21", type: "fix", scope: "evaluate", subject: "batch base-model contexts and initial selection" },
