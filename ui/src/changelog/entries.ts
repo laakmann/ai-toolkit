@@ -4,6 +4,24 @@ export const CHANGELOG_REPO_URL = 'https://github.com/laakmann/ai-toolkit';
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    id: 'generate-result-settings-reuse',
+    title: 'A finished Generate result can put its prompt and settings back in the form',
+    summary:
+      'The Generate history kept only the prompt, seed, and size, so clicking an earlier image could not recover the arch, model, LoRAs, quantization, CFG, or step count that made it. The engine now echoes the submitted request in its start frame, each result stores that snapshot, and an explicit **Reuse settings** action restores it without making selection alone overwrite whatever you are editing.',
+    bullets: [
+      'Selecting a thumbnail still only selects it. The new **Reuse settings** button sits in the stage status bar and loads the prompt, architecture, model block (name/path, quantization, `model_kwargs`), LoRA list and strengths, guidance, steps, size, and the resolved seed.',
+      'The engine sends the request in the `start` frame, so a run reattached after a reload works as well. The resolved seed is included even when the request used `-1`.',
+      'The selected result now shows a compact summary in the status bar (`arch · size · steps · CFG · seed · LoRAs`) and the prompt below the stage, instead of only in the thumbnail tooltip.',
+      'The snapshot is stored with the existing localStorage history. The prompt is kept once, so long structured prompts are not duplicated.',
+      'Results generated before this change have no snapshot. Reusing one falls back to the fields it did store — arch, prompt, seed, and size — and says so.',
+    ],
+    date: '2026-11-21',
+    kind: 'feature',
+    area: 'ui',
+    commits: ['7d124cc9'],
+    where: [{ label: 'Generate → stage → Reuse settings', href: '/generate' }],
+  },
+  {
     id: 'job-history-dataset-diff',
     title: 'Job history names the dataset and settings that changed',
     summary:
