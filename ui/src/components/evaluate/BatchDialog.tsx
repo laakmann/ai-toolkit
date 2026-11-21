@@ -70,13 +70,17 @@ export default function BatchDialog({
   const [trigger, setTrigger] = useState<TriggerMode>(triggerMode);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const allCheckpoints = useMemo<CheckpointChoice[]>(
+    () => [{ path: '', filename: '', step: 0, label: 'Base model' }, ...checkpoints],
+    [checkpoints],
+  );
 
   useEffect(() => {
     if (!isOpen) return;
     setCheckpointPaths(
       initialCheckpointPaths && initialCheckpointPaths.length > 0
         ? initialCheckpointPaths
-        : checkpoints.slice(0, 1).map(checkpoint => checkpoint.path),
+        : [allCheckpoints[0]?.path || ''],
     );
     setPromptMode(images.length > 1 ? defaultPromptMode : 'current');
     setSizeMode(images.length > 1 ? (defaultSizeMode === 'current' ? 'aspect' : defaultSizeMode) : defaultSizeMode);
@@ -84,11 +88,11 @@ export default function BatchDialog({
     setTrigger(triggerMode);
     setBusy(false);
     setError(null);
-  }, [isOpen, images.length, checkpoints, initialCheckpointPaths, defaultPromptMode, defaultSizeMode, megapixels, triggerMode]);
+  }, [isOpen, images.length, allCheckpoints, initialCheckpointPaths, defaultPromptMode, defaultSizeMode, megapixels, triggerMode]);
 
   const selectedCheckpoints = useMemo(
-    () => checkpoints.filter(checkpoint => checkpointPaths.includes(checkpoint.path)),
-    [checkpoints, checkpointPaths],
+    () => allCheckpoints.filter(checkpoint => checkpointPaths.includes(checkpoint.path)),
+    [allCheckpoints, checkpointPaths],
   );
 
   const toggleCheckpoint = (path: string) => {
@@ -185,8 +189,10 @@ export default function BatchDialog({
         <div>
           <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-gray-400">Checkpoints</div>
           <div className="max-h-40 overflow-y-auto rounded border border-gray-800 bg-gray-950/50 p-1.5 space-y-0.5">
-            {checkpoints.length === 0 && <div className="text-xs text-amber-300">This job has no saved checkpoints.</div>}
-            {checkpoints.map(checkpoint => (
+            {checkpoints.length === 0 && (
+              <div className="px-1.5 text-[10px] text-amber-300">This context has no saved checkpoints; base model only.</div>
+            )}
+            {allCheckpoints.map(checkpoint => (
               <label
                 key={checkpoint.path}
                 className="flex items-center gap-2 rounded px-1.5 py-1 text-xs hover:bg-gray-900 cursor-pointer"

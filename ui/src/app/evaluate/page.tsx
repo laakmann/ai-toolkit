@@ -342,6 +342,12 @@ function EvaluatePageInner() {
       .catch(() => {});
   }, []);
 
+  useEffect(() => {
+    if (jobId || preferredDataset) return;
+    if (jobs.length > 0) setJobId(jobs[0].id);
+    else if (stubContexts.length > 0) setJobId(stubContexts[0].id);
+  }, [jobId, jobs, stubContexts, preferredDataset]);
+
   // ---- image search -------------------------------------------------------
   const datasetKey = selectedDatasets.join('\n');
   const visibleSelection = (next: EvaluationImage[]) => {
@@ -947,7 +953,7 @@ function EvaluatePageInner() {
     setBatchTitle('Queue this image');
     setBatchPrompt(prompt);
     setBatchSample({ ...sample, width: generatedSize.width, height: generatedSize.height });
-    setBatchInitialCheckpoints(checkpointPath ? [checkpointPath] : []);
+    setBatchInitialCheckpoints([checkpointPath]);
     setBatchParentRunId(null);
     setBatchPromptMode('current');
     setBatchSizeMode('current');
@@ -961,7 +967,7 @@ function EvaluatePageInner() {
     setBatchTitle(`Queue ${chosen.length} image${chosen.length === 1 ? '' : 's'}`);
     setBatchPrompt(prompt);
     setBatchSample(sample);
-    setBatchInitialCheckpoints(checkpointPath ? [checkpointPath] : []);
+    setBatchInitialCheckpoints([checkpointPath]);
     setBatchParentRunId(null);
     setBatchPromptMode(chosen.length > 1 ? 'caption' : 'current');
     setBatchSizeMode('aspect');
@@ -1010,7 +1016,9 @@ function EvaluatePageInner() {
       seed: typeof runSample.seed === 'number' ? runSample.seed : run.seed ?? -1,
       negative_prompt: typeof runSample.negative_prompt === 'string' ? runSample.negative_prompt : '',
     });
-    setBatchInitialCheckpoints(context?.checkpoints.map(checkpoint => checkpoint.path) || []);
+    setBatchInitialCheckpoints(
+      context && context.checkpoints.length > 0 ? context.checkpoints.map(checkpoint => checkpoint.path) : [''],
+    );
     setBatchParentRunId(run.id);
     setBatchPromptMode('current');
     setBatchSizeMode('current');

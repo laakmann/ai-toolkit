@@ -55,6 +55,7 @@ export default function ContextDialog({
   useEffect(() => {
     if (!isOpen) return;
     setFilter('');
+    setSelectedName(initialDataset || '');
     setError(null);
     setBusy(false);
     load();
