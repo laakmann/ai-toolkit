@@ -201,6 +201,7 @@ function EvaluatePageInner() {
   const [batchRunning, setBatchRunning] = useState(false);
   const batchPauseRef = useRef(false);
   const batchRunningRef = useRef(false);
+  const autoStartPendingRef = useRef(false);
   const queueRef = useRef<EvalQueueItem[]>([]);
   const executeRunRef = useRef<((options: RunOptions) => Promise<EvaluationRunSummary>) | null>(null);
 
@@ -838,7 +839,10 @@ function EvaluatePageInner() {
         autoStart && !ready ? ' Start the engine to run it.' : ''
       }`,
     );
-    if (autoStart && ready) void runBatch();
+    if (autoStart) {
+      if (ready) void runBatch();
+      else autoStartPendingRef.current = true;
+    }
   };
 
   const addToQueue = (items: EvalQueueItem[]) => {
@@ -924,6 +928,7 @@ function EvaluatePageInner() {
       // this finally block. Pick that item up rather than leaving it pending.
       if (
         !batchPauseRef.current &&
+        executeRunRef.current &&
         queueRef.current.some(entry => entry.status === 'pending' || entry.status === 'interrupted')
       ) {
         setTimeout(() => void runBatch(), 0);
@@ -935,6 +940,15 @@ function EvaluatePageInner() {
     batchPauseRef.current = true;
     setNotice('The batch will pause after the current run.');
   };
+
+  useEffect(() => {
+    if (!ready || !autoStartPendingRef.current || batchRunningRef.current || batchPauseRef.current) return;
+    autoStartPendingRef.current = false;
+    void runBatch();
+    // runBatch is intentionally omitted: this effect is a one-shot response to
+    // the engine becoming ready after a Generate click queued a run.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready]);
 
   const retryQueueItem = (id: string) => {
     setQueue(current =>
