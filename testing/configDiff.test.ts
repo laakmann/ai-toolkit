@@ -85,6 +85,140 @@ test("changed dataset fields point at the dataset and field", () => {
   assert.equal(changes[0].after, 12);
 });
 
+test("changing a dataset folder at the same slot is an edit, not a remove/add", () => {
+  const before = jobConfig([dataset("/data/a", 1)]);
+  const after = jobConfig([dataset("/data/b", 1)]);
+
+  const changes = diffConfigs(before, after);
+
+  assert.equal(changes.length, 1);
+  assert.equal(changes[0].kind, "changed");
+  assert.deepEqual(changes[0].path, [
+    "config",
+    "process",
+    0,
+    "datasets",
+    0,
+    "folder_path",
+  ]);
+  assert.equal(changes[0].before, "/data/a");
+  assert.equal(changes[0].after, "/data/b");
+});
+
+test("a dataset under a different root still compares its settings", () => {
+  const before = jobConfig([dataset("/host/datasets/portraits", 1)]);
+  const after = jobConfig([dataset("/app/ai-toolkit/datasets/portraits", 4)]);
+
+  const changes = diffConfigs(before, after);
+
+  assert.equal(
+    changes.filter(
+      (change) => change.path.length === 4 && change.kind !== "changed",
+    ).length,
+    0,
+  );
+  assert.deepEqual(
+    changes.map((change) => formatConfigPath(change.path)),
+    [
+      "config.process[0].datasets[0].folder_path",
+      "config.process[0].datasets[0].num_repeats",
+    ],
+  );
+});
+
+test("legacy dataset_path values match folder_path values", () => {
+  const before = jobConfig([dataset("/data/a", 1)]);
+  const after = jobConfig([
+    {
+      dataset_path: "/data/a",
+      num_repeats: 1,
+      resolution: [512, 768],
+      caption_ext: "txt",
+    },
+  ]);
+
+  const changes = diffConfigs(before, after);
+
+  assert.equal(
+    changes.some((change) => change.path.length === 4),
+    false,
+  );
+  assert.deepEqual(
+    changes.map((change) => `${change.kind}:${formatConfigPath(change.path)}`),
+    [
+      "removed:config.process[0].datasets[0].folder_path",
+      "added:config.process[0].datasets[0].dataset_path",
+    ],
+  );
+});
+
+test("duplicate dataset folders are paired by their settings, not position", () => {
+  const before = jobConfig([
+    dataset("/data/a", 1),
+    dataset("/data/a", 4),
+    dataset("/data/b", 2),
+  ]);
+  const after = jobConfig([
+    dataset("/data/a", 4),
+    dataset("/data/b", 2),
+    dataset("/data/a", 1),
+  ]);
+
+  assert.deepEqual(diffConfigs(before, after), []);
+});
+
+test("inserting a dataset keeps the existing datasets matched", () => {
+  const before = jobConfig([dataset("/data/a"), dataset("/data/b")]);
+  const after = jobConfig([
+    dataset("/data/new"),
+    dataset("/data/a"),
+    dataset("/data/b"),
+  ]);
+
+  const changes = diffConfigs(before, after);
+
+  assert.equal(changes.length, 1);
+  assert.equal(changes[0].kind, "added");
+  assert.equal(changes[0].itemKey, "/data/new");
+  assert.equal(changes[0].itemIndex, 0);
+  assert.deepEqual(changes[0].path, ["config", "process", 0, "datasets"]);
+});
+
+test("dataset setting additions and removals point at the setting", () => {
+  const beforeDataset = dataset("/data/a");
+  const afterDataset = { ...beforeDataset, is_reg: true };
+
+  const added = diffConfigs(
+    jobConfig([beforeDataset]),
+    jobConfig([afterDataset]),
+  );
+  assert.equal(added.length, 1);
+  assert.equal(added[0].kind, "added");
+  assert.deepEqual(added[0].path, [
+    "config",
+    "process",
+    0,
+    "datasets",
+    0,
+    "is_reg",
+  ]);
+
+  const removed = diffConfigs(
+    jobConfig([afterDataset]),
+    jobConfig([beforeDataset]),
+  );
+  assert.equal(removed.length, 1);
+  assert.equal(removed[0].kind, "removed");
+  assert.deepEqual(removed[0].path, [
+    "config",
+    "process",
+    0,
+    "datasets",
+    0,
+    "is_reg",
+  ]);
+});
+
 test("scalar changes keep their full path", () => {
   const before = jobConfig([dataset("/data/a")]);
   const after = jobConfig([dataset("/data/a")], {

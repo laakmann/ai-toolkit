@@ -2,7 +2,7 @@
 
 import { useEffect, useMemo, useState } from 'react';
 import { Job } from '@prisma/client';
-import Editor from '@monaco-editor/react';
+import Editor, { DiffEditor } from '@monaco-editor/react';
 import { AlertCircle, FileCode2, History, Loader2, RefreshCw } from 'lucide-react';
 
 import { apiClient } from '@/utils/api';
@@ -25,6 +25,7 @@ interface Props {
 type BaselineMode = 'previous' | 'initial';
 type Status = 'loading' | 'success' | 'error';
 type SelectedId = string | 'draft' | null;
+type ViewMode = 'summary' | 'yaml-diff';
 
 const SECTION_ORDER = ['datasets', 'network', 'model', 'train', 'save', 'sample', 'logging'];
 
@@ -126,61 +127,166 @@ function datasetDetail(dataset: Record<string, any> | null): string {
   return parts.join(' · ');
 }
 
-function getDatasetForChange(change: ConfigChange, config: unknown, pathLength: number): Record<string, any> | null {
-  if (change.kind !== 'changed') {
-    return asRecord(change.kind === 'removed' ? change.before : change.after);
-  }
-  if (change.path.length <= pathLength) {
-    return asRecord(change.after);
-  }
-  return asRecord(getAtPath(config, change.path.slice(0, pathLength))) ?? asRecord(change.before);
-}
-
 function changeKey(change: ConfigChange, index: number): string {
   return `${change.kind}:${formatConfigPath(change.path)}:${index}`;
 }
 
-function datasetChangeRow(change: ConfigChange, config: unknown, keyIndex: number) {
-  // path is ['config', 'process', 0, 'datasets', <index?>, ...]
-  const dataset = getDatasetForChange(change, config, 5);
+type DatasetStatus = 'added' | 'removed' | 'edited';
+
+interface DatasetGroup {
+  index: number;
+  status: DatasetStatus;
+  changes: ConfigChange[];
+  before: Record<string, any> | null;
+  after: Record<string, any> | null;
+}
+
+function changeProcessIndex(change: ConfigChange): number {
+  return typeof change.path[2] === 'number' ? change.path[2] : 0;
+}
+
+function changeDatasetIndex(change: ConfigChange): number | null {
+  if (typeof change.itemIndex === 'number') return change.itemIndex;
+  const index = change.path[4];
+  return typeof index === 'number' ? index : null;
+}
+
+function datasetAtIndex(config: unknown, processIndex: number, index: number): Record<string, any> | null {
+  return asRecord(getAtPath(config, ['config', 'process', processIndex, 'datasets', index]));
+}
+
+function buildDatasetGroups(changes: ConfigChange[], beforeConfig: unknown, afterConfig: unknown): DatasetGroup[] {
+  const groups = new Map<number, DatasetGroup>();
+
+  for (const change of changes) {
+    if (!isDatasetPath(change.path)) continue;
+    const index = changeDatasetIndex(change);
+    if (index === null) continue;
+
+    const processIndex = changeProcessIndex(change);
+    let group = groups.get(index);
+    if (!group) {
+      group = {
+        index,
+        status: 'edited',
+        changes: [],
+        before: datasetAtIndex(beforeConfig, processIndex, index),
+        after: datasetAtIndex(afterConfig, processIndex, index),
+      };
+      groups.set(index, group);
+    }
+
+    group.changes.push(change);
+    const isWholeDataset = change.path.length <= 5;
+    if (isWholeDataset && change.kind === 'added') {
+      group.status = 'added';
+      group.after = asRecord(change.after) ?? group.after;
+    } else if (isWholeDataset && change.kind === 'removed') {
+      group.status = 'removed';
+      group.before = asRecord(change.before) ?? group.before;
+    }
+  }
+
+  return [...groups.values()].sort((a, b) => a.index - b.index);
+}
+
+function meaningfulDatasetValue(value: unknown): boolean {
+  if (value === undefined || value === null || value === '' || value === false) return false;
+  if (Array.isArray(value) && value.length === 0) return false;
+  if (asRecord(value) && Object.keys(value as Record<string, unknown>).length === 0) return false;
+  return true;
+}
+
+function datasetSettings(dataset: Record<string, any> | null): [string, unknown][] {
+  if (!dataset) return [];
+  return Object.entries(dataset).filter(
+    ([key, value]) => key !== 'folder_path' && key !== 'dataset_path' && meaningfulDatasetValue(value),
+  );
+}
+
+function datasetSettingRow(change: ConfigChange, keyIndex: number) {
+  const suffix =
+    change.path.length > 5 ? formatConfigPath(change.path.slice(5)) : (change.itemKey ?? change.label ?? 'dataset');
+
+  if (change.kind === 'changed') {
+    return (
+      <li key={changeKey(change, keyIndex)} className="flex flex-col gap-0.5">
+        <span className="flex items-start gap-2">
+          <span className="mt-0.5 font-mono text-amber-400">~</span>
+          <span className="text-gray-300 break-all">{suffix}</span>
+        </span>
+        <span className="pl-4 font-mono text-xs text-gray-400 break-all">
+          {formatConfigValue(change.before)} → {formatConfigValue(change.after)}
+        </span>
+      </li>
+    );
+  }
+
+  const added = change.kind === 'added';
+  return (
+    <li key={changeKey(change, keyIndex)} className="flex items-start gap-2">
+      <span className={`mt-0.5 font-mono ${added ? 'text-emerald-400' : 'text-rose-400'}`}>{added ? '+' : '−'}</span>
+      <span className="text-gray-300 break-all">{suffix}</span>
+      <span className="font-mono text-xs text-gray-500 break-all">
+        {formatConfigValue(added ? change.after : change.before)}
+      </span>
+    </li>
+  );
+}
+
+function datasetGroupRow(group: DatasetGroup, keyIndex: number) {
+  const dataset = group.after ?? group.before;
   const name = datasetName(dataset);
   const detail = datasetDetail(dataset);
+  const settings = datasetSettings(dataset);
 
-  if (change.kind === 'added') {
-    return (
-      <li key={changeKey(change, keyIndex)} className="flex flex-col gap-0.5 py-1">
-        <span className="flex items-start gap-2">
-          <span className="mt-0.5 font-mono text-emerald-400">+</span>
-          <span className="text-gray-100">{name}</span>
-        </span>
-        {detail && <span className="pl-4 text-xs text-gray-500 break-all">{detail}</span>}
-      </li>
-    );
-  }
+  const sign = group.status === 'added' ? '+' : group.status === 'removed' ? '−' : '~';
+  const signColor =
+    group.status === 'added' ? 'text-emerald-400' : group.status === 'removed' ? 'text-rose-400' : 'text-amber-400';
+  const badgeColor =
+    group.status === 'added'
+      ? 'bg-emerald-500/10 text-emerald-400'
+      : group.status === 'removed'
+        ? 'bg-rose-500/10 text-rose-400'
+        : 'bg-amber-500/10 text-amber-400';
 
-  if (change.kind === 'removed') {
-    return (
-      <li key={changeKey(change, keyIndex)} className="flex flex-col gap-0.5 py-1">
-        <span className="flex items-start gap-2">
-          <span className="mt-0.5 font-mono text-rose-400">−</span>
-          <span className="text-gray-400 line-through">{name}</span>
-        </span>
-        {detail && <span className="pl-4 text-xs text-gray-600 break-all">{detail}</span>}
-      </li>
-    );
-  }
-
-  const suffix = formatConfigPath(change.path.slice(5));
   return (
-    <li key={changeKey(change, keyIndex)} className="flex flex-col gap-0.5 py-1">
-      <span className="flex items-start gap-2">
-        <span className="mt-0.5 font-mono text-amber-400">~</span>
-        <span className="text-gray-200">{name}</span>
-        <span className="text-xs text-gray-500">{suffix}</span>
-      </span>
-      <span className="pl-4 font-mono text-xs text-gray-400 break-all">
-        {formatConfigValue(change.before)} → {formatConfigValue(change.after)}
-      </span>
+    <li key={`dataset:${group.index}:${keyIndex}`} className="flex flex-col gap-1 py-2">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className={`font-mono ${signColor}`}>{sign}</span>
+        <span className="text-[11px] uppercase tracking-wide text-gray-500">Dataset {group.index + 1}</span>
+        <span
+          className={`break-all text-sm font-medium ${
+            group.status === 'removed' ? 'text-gray-400 line-through' : 'text-gray-100'
+          }`}
+        >
+          {name}
+        </span>
+        <span className={`rounded px-1.5 py-0.5 text-[10px] uppercase tracking-wide ${badgeColor}`}>
+          {group.status}
+        </span>
+      </div>
+
+      {group.status === 'edited' ? (
+        <ul className="space-y-1 pl-5">{group.changes.map((change, index) => datasetSettingRow(change, index))}</ul>
+      ) : (
+        <div className="space-y-1 pl-5">
+          {detail && <div className="text-xs text-gray-500 break-all">{detail}</div>}
+          {settings.length > 0 && (
+            <div>
+              <div className="text-[10px] uppercase tracking-wide text-gray-600">Settings</div>
+              <ul className="mt-0.5 space-y-0.5">
+                {settings.map(([key, value]) => (
+                  <li key={key} className="flex flex-wrap items-baseline gap-x-2 text-xs">
+                    <span className="text-gray-400">{key}</span>
+                    <span className="font-mono text-gray-500 break-all">{formatConfigValue(value)}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      )}
     </li>
   );
 }
@@ -328,6 +434,7 @@ export default function JobConfigHistory({ job }: Props) {
   const [selectedId, setSelectedId] = useState<SelectedId>(null);
   const [baselineMode, setBaselineMode] = useState<BaselineMode>('previous');
   const [showYaml, setShowYaml] = useState(false);
+  const [viewMode, setViewMode] = useState<ViewMode>('summary');
 
   useEffect(() => {
     let cancelled = false;
@@ -402,6 +509,13 @@ export default function JobConfigHistory({ job }: Props) {
       .map(([section, list]) => ({ section, label: sectionLabel(section), changes: list }));
   }, [changes]);
 
+  const datasetGroups = useMemo(
+    () => buildDatasetGroups(changes, baseline?.config, target?.config),
+    [baseline, changes, target],
+  );
+
+  const otherGroups = useMemo(() => groups.filter(group => group.section !== 'datasets'), [groups]);
+
   const counts = useMemo(
     () => ({
       added: changes.filter(change => change.kind === 'added').length,
@@ -420,6 +534,16 @@ export default function JobConfigHistory({ job }: Props) {
       return '';
     }
   }, [target]);
+
+  const baselineYaml = useMemo(() => {
+    if (!baseline) return '';
+    try {
+      return toYaml(baseline.config);
+    } catch (error) {
+      console.error('Error rendering baseline YAML:', error);
+      return '';
+    }
+  }, [baseline]);
 
   if (status === 'loading') {
     return (
@@ -564,7 +688,26 @@ export default function JobConfigHistory({ job }: Props) {
             )}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            {target && (
+              <div className="flex overflow-hidden rounded border border-gray-700 text-xs">
+                <button
+                  type="button"
+                  onClick={() => setViewMode('summary')}
+                  className={`px-2 py-1 ${viewMode === 'summary' ? 'bg-gray-700 text-white' : 'text-gray-400 hover:bg-gray-800'}`}
+                >
+                  Summary
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode('yaml-diff')}
+                  className={`px-2 py-1 ${viewMode === 'yaml-diff' ? 'bg-gray-700 text-white' : 'text-gray-400 hover:bg-gray-800'}`}
+                >
+                  YAML diff
+                </button>
+              </div>
+            )}
+
             {target && selectedIndex > 0 && (
               <div className="flex overflow-hidden rounded border border-gray-700 text-xs">
                 <button
@@ -597,8 +740,34 @@ export default function JobConfigHistory({ job }: Props) {
           </div>
         </header>
 
-        <div className="min-h-0 flex-1 overflow-y-auto p-3 sm:p-4">
-          {!target ? (
+        <div className={viewMode === 'yaml-diff' ? 'min-h-0 flex-1' : 'min-h-0 flex-1 overflow-y-auto p-3 sm:p-4'}>
+          {viewMode === 'yaml-diff' && target ? (
+            <div className="flex h-full flex-col">
+              {!baseline && (
+                <div className="border-b border-gray-800 px-3 py-1 text-xs text-gray-500 sm:px-4">
+                  No earlier revision to compare against — the full config is shown as added.
+                </div>
+              )}
+              <div className="min-h-0 flex-1">
+                <DiffEditor
+                  height="100%"
+                  width="100%"
+                  language="yaml"
+                  original={baselineYaml}
+                  modified={yamlText}
+                  theme="vs-dark"
+                  options={{
+                    readOnly: true,
+                    minimap: { enabled: false },
+                    scrollBeyondLastLine: false,
+                    automaticLayout: true,
+                    renderSideBySide: true,
+                    ignoreTrimWhitespace: false,
+                  }}
+                />
+              </div>
+            </div>
+          ) : !target ? (
             <p className="text-sm text-gray-500">Select a run to see its changes.</p>
           ) : !hasBaseline ? (
             <SnapshotSummary config={target.config} />
@@ -620,7 +789,21 @@ export default function JobConfigHistory({ job }: Props) {
                 </span>
               </div>
 
-              {groups.map(group => (
+              {datasetGroups.length > 0 && (
+                <div>
+                  <h3 className="mb-1 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-gray-500">
+                    Datasets
+                    <span className="rounded bg-gray-800 px-1.5 py-0.5 text-[10px] text-gray-400">
+                      {datasetGroups.length}
+                    </span>
+                  </h3>
+                  <ul className="divide-y divide-gray-800/60 rounded-lg border border-gray-800 bg-gray-900/60 px-3 py-1">
+                    {datasetGroups.map((group, index) => datasetGroupRow(group, index))}
+                  </ul>
+                </div>
+              )}
+
+              {otherGroups.map(group => (
                 <div key={group.section}>
                   <h3 className="mb-1 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-gray-500">
                     {group.label}
@@ -629,11 +812,7 @@ export default function JobConfigHistory({ job }: Props) {
                     </span>
                   </h3>
                   <ul className="divide-y divide-gray-800/60 rounded-lg border border-gray-800 bg-gray-900/60 px-3 py-1">
-                    {group.changes.map((change, index) =>
-                      isDatasetPath(change.path)
-                        ? datasetChangeRow(change, target.config, index)
-                        : genericChangeRow(change, index),
-                    )}
+                    {group.changes.map((change, index) => genericChangeRow(change, index))}
                   </ul>
                 </div>
               ))}
