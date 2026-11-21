@@ -248,6 +248,10 @@ function EvaluatePageInner() {
     let cancelled = false;
     setContextStatus('loading');
     setContextError(null);
+    setSelectedDatasets([]);
+    setImages([]);
+    setImagesStatus('idle');
+    setRuns([]);
     apiClient
       .get('/api/evaluate/context', { params: { job: jobId } })
       .then(response => {

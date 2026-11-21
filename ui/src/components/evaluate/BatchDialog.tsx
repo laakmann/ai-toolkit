@@ -110,6 +110,10 @@ export default function BatchDialog({
       const prompts = images.map((image, index) =>
         promptMode === 'caption' ? captions[index] || currentPrompt : currentPrompt,
       );
+      if (prompts.every(prompt => !prompt.trim())) {
+        setError('No prompt is available. Add a caption or enter a prompt first.');
+        return;
+      }
       const sourcePrompts = images.map((image, index) => captions[index] || prompts[index]);
 
       const items: EvalQueueItem[] = [];
