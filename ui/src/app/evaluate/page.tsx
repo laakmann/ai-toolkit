@@ -58,6 +58,7 @@ interface JobRow {
 
 interface PersistedEvaluateState {
   jobId?: string;
+  selectedPath?: string | null;
   gpuId?: string;
   browserOpen?: boolean;
   sidebarOpen?: boolean;
@@ -130,6 +131,7 @@ function EvaluatePageInner() {
   const [context, setContext] = useState<EvaluationContext | null>(null);
   const [contextStatus, setContextStatus] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
   const [contextError, setContextError] = useState<string | null>(null);
+  const firstContextLoadRef = useRef(true);
 
   const [selectedDatasets, setSelectedDatasets] = useState<string[]>([]);
   const [images, setImages] = useState<EvaluationImage[]>([]);
@@ -139,7 +141,7 @@ function EvaluatePageInner() {
   const [imagesRefresh, setImagesRefresh] = useState(0);
   const forceRefreshRef = useRef(false);
 
-  const [selectedPath, setSelectedPath] = useState<string | null>(null);
+  const [selectedPath, setSelectedPath] = useState<string | null>(preferredImage || persisted.selectedPath || null);
   const [caption, setCaption] = useState('');
   const [sourcePrompt, setSourcePrompt] = useState('');
   const [prompt, setPrompt] = useState('');
@@ -211,12 +213,12 @@ function EvaluatePageInner() {
     try {
       localStorage.setItem(
         STORAGE_KEY,
-        JSON.stringify({ jobId, gpuId, browserOpen, sidebarOpen, tab } satisfies PersistedEvaluateState),
+        JSON.stringify({ jobId, selectedPath, gpuId, browserOpen, sidebarOpen, tab } satisfies PersistedEvaluateState),
       );
     } catch {
       // storage unavailable
     }
-  }, [jobId, gpuId, browserOpen, sidebarOpen, tab]);
+  }, [jobId, selectedPath, gpuId, browserOpen, sidebarOpen, tab]);
 
   useEffect(() => {
     if (!notice) return;
@@ -258,7 +260,8 @@ function EvaluatePageInner() {
         setCheckpointPath(next.checkpoints[0]?.path || '');
         setSample(defaultSampleFrom(next));
         setSizeMode('aspect');
-        setSelectedPath(null);
+        if (!firstContextLoadRef.current) setSelectedPath(null);
+        firstContextLoadRef.current = false;
         setSelectedRunId(null);
         setRuns([]);
         setCheckedImages(new Set());
@@ -857,13 +860,22 @@ function EvaluatePageInner() {
       return;
     }
     const runSample = detail.settings.sample || {};
-    const sourceImage =
-      images.find(image => image.path === run.source_image_path) ||
-      (selectedImage && selectedImage.path === run.source_image_path ? selectedImage : null);
-    if (!sourceImage) {
-      setError('The source image is not in the current dataset view.');
-      return;
-    }
+    const fromList = images.find(image => image.path === run.source_image_path);
+    const sourceImage: EvaluationImage =
+      fromList ||
+      (selectedImage && selectedImage.path === run.source_image_path
+        ? selectedImage
+        : {
+            path: run.source_image_path,
+            filename: getFilename(run.source_image_path),
+            dataset: run.dataset || '',
+            width: detail.settings.source?.width ?? run.width,
+            height: detail.settings.source?.height ?? run.height,
+            caption_ext: detail.settings.source?.caption_ext || selectedImage?.caption_ext || 'txt',
+            caption_preview: '',
+            filename_text: '',
+            prompt_text: '',
+          });
     setBatchImages([sourceImage]);
     setBatchTitle('Repeat this prompt across checkpoints');
     setBatchPrompt(detail.prompt);

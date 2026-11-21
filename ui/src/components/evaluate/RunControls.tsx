@@ -1,7 +1,7 @@
 'use client';
 
 import { Loader2, RotateCcw, Sparkles, Tags } from 'lucide-react';
-import { NumberInput, SelectInput, TextAreaInput } from '@/components/formInputs';
+import { NumberInput, TextAreaInput } from '@/components/formInputs';
 import { aspectLabel } from '@/helpers/evaluation';
 import type { CheckpointChoice } from '@/helpers/previewJob';
 import type { EvalSampleSettings, SizeMode } from './types';
@@ -215,18 +215,6 @@ export default function RunControls({
             max={4294967295}
             disabled={running}
           />
-          <SelectInput
-            label="Negative"
-            value={sample.negative_prompt ? 'custom' : 'none'}
-            onChange={value => {
-              if (value === 'none') onSampleChange({ negative_prompt: '' });
-            }}
-            options={[
-              { value: 'none', label: 'none' },
-              ...(sample.negative_prompt ? [{ value: 'custom', label: 'custom' }] : []),
-            ]}
-            disabled={running}
-          />
         </div>
         <TextAreaInput
           label="Negative prompt"
@@ -252,7 +240,7 @@ export default function RunControls({
         <button
           type="button"
           onClick={running ? onCancel : onGenerate}
-          disabled={!hasImage || (!running && (!ready || !prompt.trim()))}
+          disabled={!hasImage || (!running && (!ready || !prompt.trim() || !!reason))}
           className={`flex-1 px-3 py-2 rounded-md text-sm flex items-center justify-center gap-2 disabled:opacity-40 ${
             running ? 'bg-red-800 hover:bg-red-700 text-white' : 'bg-blue-700 hover:bg-blue-600 text-white'
           }`}
