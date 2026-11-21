@@ -5,12 +5,16 @@ import type { ChangelogCommit, ChangelogRange } from './types';
 export const CHANGELOG_BASE: ChangelogRange = {
   baseCommit: "4a7f28532ed6fe81d9f8c00718878bb3b8739015",
   baseVersion: "0.13.42",
-  headCommit: "6d808c9c6020641570987cb9113f8fc6c992ab89",
+  headCommit: "66f812773476e34844577b861f62e4d22e79dbc5",
   branch: "test",
   generatedAt: "2026-11-21",
 };
 
 export const CHANGELOG_COMMITS: ChangelogCommit[] = [
+  { hash: "66f812773476e34844577b861f62e4d22e79dbc5", shortHash: "66f81277", date: "2026-11-21", type: "fix", scope: "evaluate", subject: "reveal a batch result's image when opening it from history" },
+  { hash: "189c9d95fb2e6631950f8dc61615db32bc852752", shortHash: "189c9d95", date: "2026-11-21", type: "fix", scope: "evaluate", subject: "clear stale job data and reject empty batch prompts" },
+  { hash: "507218b12805830765dac478a3c7345294c1d094", shortHash: "507218b1", date: "2026-11-21", type: "fix", scope: "evaluate", subject: "show engine startup state and generation progress" },
+  { hash: "91394c1dcbe778e8c1789f8cbd09333344c39023", shortHash: "91394c1d", date: "2026-11-21", type: "chore", scope: "changelog", subject: "include the evaluation selection fix" },
   { hash: "6d808c9c6020641570987cb9113f8fc6c992ab89", shortHash: "6d808c9c", date: "2026-11-21", type: "fix", scope: "evaluate", subject: "restore the last selection and repeat runs outside the current filter" },
   { hash: "65c284f80987b2c524f1c4aabcf8b76520e85460", shortHash: "65c284f8", date: "2026-11-21", type: "chore", scope: "changelog", subject: "note the dataset evaluation workspace" },
   { hash: "7049c99861e657c6b43165368f7059a2b9b1670c", shortHash: "7049c998", date: "2026-11-21", type: "feat", scope: "ui", subject: "add a dataset evaluation workspace" },
