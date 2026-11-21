@@ -4,6 +4,26 @@ export const CHANGELOG_REPO_URL = 'https://github.com/laakmann/ai-toolkit';
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    id: 'evaluate-overlay-aligned-frame',
+    title: 'Overlay comparison stays aligned to the target and no longer overflows the slider',
+    summary:
+      'The comparison stage now sizes both panes to the largest frame that fits the actual preview area, using the target aspect ratio, instead of a fixed viewport guess that let the original image spill over the overlay controls.',
+    bullets: [
+      'Target and result are drawn into the same explicit frame, so identical aspect ratios line up exactly and the divider spans both images.',
+      '**Side by side**, **Target**, and **Result** use the same measured frame, removing the overflow that also affected those modes.',
+      'The overlay divider can be dragged directly on the image as well as with the slider.',
+      'A result whose rounded size differs slightly from the target is cropped by a fraction of a percent in overlay mode instead of leaving a letterbox band.',
+    ],
+    date: '2026-11-21',
+    kind: 'fix',
+    area: 'ui',
+    commits: ['13403108'],
+    where: [
+      { label: 'Evaluate → Overlay', href: '/evaluate' },
+      { label: 'Documents → Evaluating checkpoints', href: '/docs?a=evaluate' },
+    ],
+  },
+  {
     id: 'evaluate-run-hydration',
     title: 'Selecting an evaluation result loads the prompt and settings that made it',
     summary:
