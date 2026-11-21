@@ -150,7 +150,7 @@ def run_request(client: Client, body: dict, cancel_after: int = 0) -> dict:
     from extensions_built_in.inference_engine.protocol import payload_to_array
 
     seen = {"start": 0, "status": 0, "progress": 0, "latent": 0, "result": 0, "error": 0, "end": 0}
-    summary = {"frames": seen, "results": [], "latent_shapes": [], "error": None, "cancelled": False, "request_id": None, "preview": None}
+    summary = {"frames": seen, "results": [], "latent_shapes": [], "error": None, "cancelled": False, "request_id": None, "preview": None, "settings": None}
     for header, payload in client.generate_stream(body):
         t = header["type"]
         seen[t] = seen.get(t, 0) + 1
@@ -158,6 +158,7 @@ def run_request(client: Client, body: dict, cancel_after: int = 0) -> dict:
         if t == "start":
             summary["preview"] = header.get("preview")
             summary["modality"] = header.get("modality")
+            summary["settings"] = header.get("settings")
         elif t == "status":
             print(f"    [status] {header.get('message')}")
         elif t == "progress":
@@ -187,6 +188,11 @@ def assert_success(summary: dict, modality: str):
     assert summary["frames"]["start"] == 1, summary
     assert summary["frames"]["end"] == 1, summary
     assert summary["error"] is None, summary["error"]
+    # the start frame carries the submitted request so the UI can restore it
+    settings = summary["settings"]
+    assert isinstance(settings, dict), summary
+    assert isinstance(settings.get("model"), dict), summary
+    assert isinstance(settings.get("sample"), dict), summary
     assert summary["frames"]["progress"] >= 1, "no progress frames"
     assert summary["frames"]["latent"] >= 1, "no latent frames"
     assert summary["results"], "no result frames"

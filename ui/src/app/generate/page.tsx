@@ -11,6 +11,7 @@ import {
   OctagonX,
   Play,
   Plus,
+  RotateCcw,
   Square,
   Sparkles,
   Trash2,
@@ -47,6 +48,11 @@ import { useModelArchs } from '@/extensions/modelArchs';
 import GenerateFooter from '@/components/generate/GenerateFooter';
 import LoraBrowserModal, { LoraPick } from '@/components/generate/LoraBrowserModal';
 
+interface ResultSettings {
+  model: { [key: string]: any };
+  sample: { [key: string]: any };
+}
+
 interface ResultItem {
   request_id: string;
   path: string;
@@ -59,6 +65,8 @@ interface ResultItem {
   height: number;
   prompt: string;
   arch: string;
+  /** Request that produced this result; absent on results from before this was recorded. */
+  settings?: ResultSettings;
 }
 
 const qtypeOptions = [
@@ -88,6 +96,31 @@ const loadPersisted = (): PersistedState => {
   } catch {
     return {};
   }
+};
+
+// The prompt already lives on the ResultItem. Keep it out of the settings
+// snapshot so a long structured prompt is not stored twice in localStorage.
+const snapshotSettings = (settings: ResultSettings, seed: number): ResultSettings => {
+  const sample = { ...(settings.sample || {}) };
+  delete sample.prompt;
+  return { model: { ...(settings.model || {}) }, sample: { ...sample, seed } };
+};
+
+const resultSummary = (result: ResultItem): string => {
+  const sample = result.settings?.sample || {};
+  const loras = Array.isArray(result.settings?.model?.loras)
+    ? result.settings.model.loras.filter((lora: any) => lora && !lora.disabled)
+    : [];
+  return [
+    result.arch,
+    `${result.width}×${result.height}`,
+    `${result.steps ?? sample.num_inference_steps ?? '?'} steps`,
+    sample.guidance_scale !== undefined ? `CFG ${sample.guidance_scale}` : null,
+    `seed ${result.seed}`,
+    loras.length ? `${loras.length} LoRA${loras.length === 1 ? '' : 's'}` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
 };
 
 function Card({
@@ -330,6 +363,7 @@ function GeneratePageInner() {
   const [progress, setProgress] = useState<{ step: number; total: number | null; elapsed: number } | null>(null);
   const [statusLine, setStatusLine] = useState<string>('');
   const [error, setError] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const [results, setResults] = useState<ResultItem[]>(persisted.results || []);
   const [selected, setSelected] = useState<ResultItem | null>(persisted.results?.[0] || null);
   // the stage shows the live latent canvas while generating; a finished (or
@@ -349,6 +383,51 @@ function GeneratePageInner() {
   const cardOpen = (key: string) => cards[key] ?? true;
   const toggleCard = (key: string) => setCards(c => ({ ...c, [key]: !(c[key] ?? true) }));
   const resultUrl = (r: ResultItem) => `/api/files/${encodeFilePathForUrl(r.path)}`;
+
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(null), 4500);
+    return () => clearTimeout(timer);
+  }, [notice]);
+
+  // Load the prompt/model/sample that produced a result back into the form.
+  // Selection alone never does this: browsing history should not overwrite
+  // settings the user is editing.
+  const reuseResult = (result: ResultItem) => {
+    setError(null);
+    setNotice(null);
+    if (!result.settings) {
+      // No snapshot: at least move to the arch that produced it, then restore
+      // the fields the result itself carried.
+      applyArch(result.arch);
+      setSample(s => ({
+        ...s,
+        prompt: result.prompt,
+        seed: result.seed,
+        width: result.width,
+        height: result.height,
+      }));
+      setShowPreview(false);
+      setNotice('This result predates settings history; restored the prompt, seed and size only.');
+      return;
+    }
+    const model = { ...(result.settings.model || {}) };
+    const sample = { ...(result.settings.sample || {}) };
+    delete sample.prompt; // kept on the result itself
+    const nextArch = typeof model.arch === 'string' && model.arch ? model.arch : result.arch;
+    delete model.arch;
+    setArch(nextArch);
+    setModel(model);
+    setSample(() => ({
+      ...sample,
+      prompt: result.prompt,
+      seed: typeof sample.seed === 'number' ? sample.seed : result.seed,
+      width: result.width,
+      height: result.height,
+    }));
+    setShowPreview(false);
+    setNotice('Restored the prompt and settings used for this result.');
+  };
 
   const deleteResults = async (items: ResultItem[]) => {
     const paths = items.map(i => i.path);
@@ -395,6 +474,8 @@ function GeneratePageInner() {
   const framesRef = useRef<ImageData[]>([]);
   const abortRef = useRef<AbortController | null>(null);
   const requestIdRef = useRef<string | null>(null);
+  // request of the run this tab started, used when an engine predates settings echo
+  const runRequestRef = useRef<ResultSettings | null>(null);
 
   // the canvas is sized to the requested image dimensions (from the engine's
   // start frame) so the preview occupies exactly the space the image will
@@ -462,6 +543,7 @@ function GeneratePageInner() {
   const consumeStream = async (res: Response, abort: AbortController) => {
     let preview: PreviewInfo | null = null;
     let startInfo: { arch: string; prompt: string } = { arch, prompt: sample.prompt || '' };
+    let resultSettings: ResultSettings | null = null;
     // only the first latent of a run pulls the stage to the preview; after
     // that the user may browse history and come back via the live tile
     let shownPreview = false;
@@ -473,6 +555,10 @@ function GeneratePageInner() {
           case 'start':
             preview = header.preview;
             startInfo = { arch: header.model?.arch || arch, prompt: header.sample?.prompt ?? '' };
+            resultSettings =
+              header.settings?.model && header.settings?.sample
+                ? (header.settings as ResultSettings)
+                : runRequestRef.current;
             if (header.sample?.width && header.sample?.height) {
               previewSizeRef.current = { width: header.sample.width, height: header.sample.height };
             }
@@ -515,8 +601,12 @@ function GeneratePageInner() {
               height: header.height,
               seconds: header.seconds,
               steps: header.steps,
-              prompt: startInfo.prompt,
+              prompt:
+                typeof resultSettings?.sample?.prompt === 'string'
+                  ? resultSettings.sample.prompt
+                  : startInfo.prompt,
               arch: startInfo.arch,
+              settings: resultSettings ? snapshotSettings(resultSettings, header.seed) : undefined,
             };
             setResults(r => (r.some(x => x.path === item.path) ? r : [item, ...r]));
             setSelected(item);
@@ -555,6 +645,7 @@ function GeneratePageInner() {
     setRunning(false);
     abortRef.current = null;
     requestIdRef.current = null;
+    runRequestRef.current = null;
     try {
       localStorage.removeItem(ACTIVE_REQUEST_KEY);
     } catch {
@@ -567,9 +658,13 @@ function GeneratePageInner() {
     const abort = beginRun();
     setStatusLine('Submitting');
     previewSizeRef.current = sample.width && sample.height ? { width: sample.width, height: sample.height } : null;
+    const requestModel = { ...model, arch, loras: activeLoras };
+    const requestSample = { ...sample, seed: sample.seed === '' ? -1 : sample.seed };
+    // fallback snapshot for an engine that does not echo `settings`
+    runRequestRef.current = { model: requestModel, sample: requestSample };
     const body: { model: any; sample: any; stream: any } = {
-      model: { ...model, arch, loras: activeLoras },
-      sample: { ...sample, seed: sample.seed === '' ? -1 : sample.seed },
+      model: requestModel,
+      sample: requestSample,
       stream: { latents: 'raw', every_n_steps: 1, max_frames: 0 },
     };
     try {
@@ -806,12 +901,8 @@ function GeneratePageInner() {
               {/* status strip over the stage */}
               <div className="absolute top-0 left-0 right-0 z-10 px-3 py-1.5 flex items-center gap-2 text-xs text-gray-300 bg-gradient-to-b from-gray-950/80 to-transparent">
                 {running && <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-400" />}
-                <span className="truncate" title={running ? statusLine : undefined}>
-                  {running
-                    ? statusLine
-                    : selected
-                      ? `${selected.arch} · seed ${selected.seed}${selected.seconds ? ` · ${selected.seconds.toFixed(1)}s${selected.steps ? ` / ${selected.steps} steps` : ''}` : ''}`
-                      : ''}
+                <span className="truncate" title={running ? statusLine : selected ? selected.prompt : undefined}>
+                  {running ? statusLine : selected ? resultSummary(selected) : ''}
                 </span>
                 {progress ? (
                   <span className="text-gray-400 shrink-0">
@@ -820,6 +911,15 @@ function GeneratePageInner() {
                   </span>
                 ) : null}
                 <div className="flex-1" />
+                {!running && selected && (
+                  <Button
+                    onClick={() => reuseResult(selected)}
+                    title="Load the prompt, model, LoRAs and sampling settings used for this result"
+                    className="px-2 py-0.5 rounded bg-gray-800/80 hover:bg-gray-700 text-gray-200 text-xs flex items-center gap-1 shrink-0"
+                  >
+                    <RotateCcw className="w-3 h-3" /> Reuse settings
+                  </Button>
+                )}
                 {running && (
                   <Button
                     onClick={cancel}
@@ -854,6 +954,11 @@ function GeneratePageInner() {
               {error && (
                 <div className="absolute bottom-3 left-3 right-3 z-10 text-rose-300 text-sm bg-rose-950/70 rounded px-3 py-2 whitespace-pre-wrap">
                   {error}
+                </div>
+              )}
+              {notice && (
+                <div className="absolute bottom-3 left-3 right-3 z-10 text-sky-200 text-xs bg-sky-950/80 rounded px-3 py-2">
+                  {notice}
                 </div>
               )}
 
@@ -904,6 +1009,14 @@ function GeneratePageInner() {
               )}
             </div>
 
+            {!showPreview && selected && (
+              <div className="mx-2 mt-1 min-w-0">
+                <div className="truncate text-[11px] text-gray-400" title={selected.prompt}>
+                  {selected.prompt}
+                </div>
+              </div>
+            )}
+
             {/* history strip */}
             <div className="h-20 shrink-0 m-2 flex items-center gap-2">
               <div className="flex-1 min-w-0 h-full flex items-center gap-2 overflow-x-auto overflow-y-hidden">
@@ -932,6 +1045,7 @@ function GeneratePageInner() {
                           onClick={() => {
                             setSelected(r);
                             setShowPreview(false);
+                            setNotice(null);
                           }}
                           title={`${r.arch} · seed ${r.seed} · ${r.prompt}`}
                           className={`h-16 w-16 rounded-md overflow-hidden border-2 ${isSel ? 'border-blue-500' : 'border-transparent hover:border-gray-600'} bg-gray-800 block`}

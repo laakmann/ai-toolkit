@@ -597,9 +597,23 @@ class Engine:
                 **sample,
             )
             job.total_steps = gen.num_inference_steps
+            # The request as submitted, echoed back so the Generate screen can
+            # offer "Reuse settings" for a finished result. Model defaults and
+            # the random seed are resolved here, but the prompt/settings stay
+            # exactly as the client sent them.
+            request_sample = dict(job.sample)
+            request_sample.update(
+                seed=gen.seed,
+                width=gen.width,
+                height=gen.height,
+                num_inference_steps=gen.num_inference_steps,
+                guidance_scale=gen.guidance_scale,
+                negative_prompt=gen.negative_prompt,
+            )
             job.emit(
                 "start",
                 model={**(self.holder_model or {}), "loras": job.model.get("loras") or [], "lora_mode": job.model.get("lora_mode") or "hook"},
+                settings={"model": job.model, "sample": request_sample},
                 sample={
                     "prompt": gen.prompt,
                     "negative_prompt": gen.negative_prompt,
