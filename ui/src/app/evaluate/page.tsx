@@ -1408,7 +1408,7 @@ function EvaluatePageInner() {
           </button>
         </div>
       )}
-      {notice && (
+      {notice && !error && (
         <div className="fixed bottom-3 left-1/2 -translate-x-1/2 z-[60] max-w-[90vw] rounded border border-sky-900 bg-sky-950/90 px-3 py-2 text-xs text-sky-100">
           {notice}
         </div>
