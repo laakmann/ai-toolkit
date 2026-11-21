@@ -4,6 +4,31 @@ export const CHANGELOG_REPO_URL = 'https://github.com/laakmann/ai-toolkit';
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    id: 'evaluate-queue-datasets-triggers',
+    title: 'Evaluate queues prompt variations, preserves aspect at any megapixel size, and runs against base models',
+    summary:
+      'Evaluate now treats Generate as a queue action, keeps the target aspect ratio while letting you choose the megapixel budget, applies trigger words the way the trainer does, reports generation time, and can open a dataset directly with or without a training job.',
+    bullets: [
+      '**Generate adds a run to the queue** instead of blocking the form. The queue starts automatically when the engine is ready; further clicks append variations while the current image generates.',
+      'The right sidebar **Activity** tab shows the queue with per-item step progress and time, plus recent completions for the whole job/context regardless of the selected image. Dots and counts flag new queue items and unread results.',
+      'Size defaults to **Aspect at 1 MP**. Type another value (`2`, `4`, …) or use the presets; the target ratio is preserved and rounded to the model multiple (16 for Ideogram 4, 32 for Anima/Chroma/Qwen-Image/Nucleus/LTX2/Wan2.2-5B and others). **Exact** and **Custom** remain available.',
+      'Aspect formatting is consistent between target and result, with a small warning only when the model multiple forces a ratio adjustment.',
+      'Jobs and datasets with a trigger word default to **AITK (add if missing)** injection: replace `[name]`/`[trigger]`, then prepend the trigger when absent. **Tokens only** and **Off** are available, and the mode/word are saved with each run.',
+      'Completed runs report the engine’s generation time in the image browser, history, comparison header, Generate history, and Activity panel. That timer excludes first-run model loading.',
+      'The header has **Edit job** (`/jobs/new?id=…`) for job contexts and a dataset link for base-model contexts.',
+      'Open **Datasets** from the Evaluate header, or use a dataset’s menu, to see the jobs trained on it. Pick a job or create a **dataset + base-model context**; the latter is saved under `DATA_ROOT/evaluations` and never enters the training queue or Jobs list.',
+    ],
+    date: '2026-11-21',
+    kind: 'feature',
+    area: 'ui',
+    commits: ['92de866f'],
+    where: [
+      { label: 'Evaluate', href: '/evaluate' },
+      { label: 'Datasets → ⋯ → Evaluate dataset', href: '/datasets' },
+      { label: 'Documents → Evaluating checkpoints', href: '/docs?a=evaluate' },
+    ],
+  },
+  {
     id: 'dataset-evaluation-workspace',
     title: 'Evaluate checkpoints against the images a job was trained on',
     summary:
