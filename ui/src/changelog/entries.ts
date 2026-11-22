@@ -5,7 +5,8 @@ export const CHANGELOG_REPO_URL = 'https://github.com/laakmann/ai-toolkit';
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
     id: 'evaluate-review-workflow',
-    title: 'Evaluate remembers per-image drafts, separates the queue from recent results, and can use a job’s checkpoints with any dataset',
+    title:
+      'Evaluate remembers per-image drafts, separates the queue from recent results, and can use a job’s checkpoints with any dataset',
     summary:
       'Browsing Evaluate no longer produces routine replace-settings prompts. Each image keeps its own prompt and sampling draft, the queue clears finished runs into a Recent tab, results can be starred or rated for review, and dataset contexts can borrow a job’s LoRA checkpoints without editing that job.',
     bullets: [
@@ -119,7 +120,7 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
     id: 'dataset-evaluation-workspace',
     title: 'Evaluate checkpoints against the images a job was trained on',
     summary:
-      'A new Evaluate workspace browses a training job\'s dataset, searches captions and filenames, uses each image\'s caption and aspect ratio as a generation prompt, and saves every result outside the dataset with the prompt and request settings stored separately. Results can be compared side by side, queued across checkpoints, and copied into a synthetic dataset.',
+      "A new Evaluate workspace browses a training job's dataset, searches captions and filenames, uses each image's caption and aspect ratio as a generation prompt, and saves every result outside the dataset with the prompt and request settings stored separately. Results can be compared side by side, queued across checkpoints, and copied into a synthetic dataset.",
     bullets: [
       'Pick a training job to load its model config, datasets, caption extension, base LoRA, and checkpoints. Checkpoints are labelled by step (`Step 4,000`) instead of the full filename.',
       'The image browser shows tested/untested status, run counts, last-evaluated dates, and a **modified** marker. Search matches prompt/caption text and filenames; Ideogram JSON is flattened to its descriptions for search.',
@@ -129,7 +130,7 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
       'The batch queue runs one image across several checkpoints, or several images across one checkpoint, using each caption or the current prompt. It persists in the browser, saves each run as it finishes, and marks interrupted rows for retry.',
       'A historical run can be repeated against new checkpoints, preserving its modified prompt and settings.',
       'The **Caption** tab opens the existing Ideogram caption/box editor only when requested, writes dataset captions explicitly, and offers **Use as prompt** separately. Completed runs can be copied into a synthetic dataset with their prompt as the caption.',
-      'Generate\'s LoRA list now shows `job · Step N` rather than an unreadable filename, with the full path still in the tooltip.',
+      "Generate's LoRA list now shows `job · Step N` rather than an unreadable filename, with the full path still in the tooltip.",
     ],
     date: '2026-11-21',
     kind: 'feature',
@@ -179,7 +180,8 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   },
   {
     id: 'sample-slots-history-preview',
-    title: 'Sample prompts are editable slots, old images keep the prompt that made them, and a prompt can be previewed',
+    title:
+      'Sample prompts are editable slots, old images keep the prompt that made them, and a prompt can be previewed',
     summary:
       'The Samples tab used to map images to prompts by position, so editing or reordering prompts relabelled history and there was no way to see an edited prompt without resuming the trainer. Prompts now carry a stable slot ID, each sampling round records what produced every file, and a preview button renders one prompt against a saved checkpoint with the resident inference engine.',
     bullets: [
@@ -224,12 +226,12 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
     id: 'optimizer-state-mismatch',
     title: 'Switching optimizer on resume no longer crashes on the first step',
     summary:
-      'Resuming a run with a different optimizer type loaded the old `optimizer.pt` anyway. torch copies state keys verbatim, so a torch AdamW file (`exp_avg`) handed to bitsandbytes AdamW8bit (`state1`) loaded without complaint and then failed at `optimizer.step()` with `KeyError: \'state1\'` — not an OOM, and nothing in the log explained it.',
+      "Resuming a run with a different optimizer type loaded the old `optimizer.pt` anyway. torch copies state keys verbatim, so a torch AdamW file (`exp_avg`) handed to bitsandbytes AdamW8bit (`state1`) loaded without complaint and then failed at `optimizer.step()` with `KeyError: 'state1'` — not an OOM, and nothing in the log explained it.",
     bullets: [
       '`optimizer.pt` now records the optimizer class that produced it. If the run uses a different one, the file is skipped, a clear line says why, and the new optimizer starts from a fresh state; model weights and step count still resume.',
       'Files written before this change carry no tag and are checked by state-key family — bitsandbytes (`state1`/`state2`) versus everything else (`exp_avg`, `momentum_buffer`, …). The AdamW → AdamW8bit case that prompted this is refused.',
-      'The guard also removes a silent failure: AdamW → Lion would have loaded Adam\'s `exp_avg` into Lion and trained on the wrong moments instead of stopping.',
-      'The saved name is taken from the real optimizer, not accelerate\'s `AcceleratedOptimizer` wrapper, because `unwrap_model` only understands model wrappers.',
+      "The guard also removes a silent failure: AdamW → Lion would have loaded Adam's `exp_avg` into Lion and trained on the wrong moments instead of stopping.",
+      "The saved name is taken from the real optimizer, not accelerate's `AcceleratedOptimizer` wrapper, because `unwrap_model` only understands model wrappers.",
     ],
     date: '2026-11-19',
     kind: 'fix',
@@ -242,7 +244,7 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
     id: 'sampling-report-accumulation',
     title: 'The startup sampling report counts gradient accumulation',
     summary:
-      'The `[AITK] Sampling:` lines are what a seed or texture dataset\'s share is checked against, but they were computed as if one optimizer step were one loader draw. With gradient accumulation that understated visits per image and overstated how much of the set is never drawn.',
+      "The `[AITK] Sampling:` lines are what a seed or texture dataset's share is checked against, but they were computed as if one optimizer step were one loader draw. With gradient accumulation that understated visits per image and overstated how much of the set is never drawn.",
     bullets: [
       'Visits per item now scale with `train.gradient_accumulation`, because a loop iteration consumes that many batches, and are halved when a reg dataset takes alternate iterations. That is how the loader actually runs, not an approximation.',
       'When the factor is not 1 the header prints `N batches/step`, so the visits figure can be read without knowing the loop structure.',
@@ -308,7 +310,7 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
       'The trainer no longer writes "running" once the job\'s stop flag is set, so pressing Stop is final even if a queued progress update arrives afterwards.',
       'On startup the worker reconciles rows left active: a stop-requested job becomes Stopped, a job whose process is gone becomes Error with an explanation, and a job that really is still running is re-attached to its watcher so a later crash is recorded.',
       'Stop no longer silently does nothing when the recorded process id is already gone — the usual case after a deploy. The job is marked stopped either way, and the UI tells you when no pid was recorded at all.',
-      '`deploy.sh` warns before a restart or recreate kills a running job, and refuses to recreate the container when the job database is not bind-mounted (in that case recreating resets the job list to the image\'s copy).',
+      "`deploy.sh` warns before a restart or recreate kills a running job, and refuses to recreate the container when the job database is not bind-mounted (in that case recreating resets the job list to the image's copy).",
     ],
     date: '2026-11-18',
     kind: 'fix',
@@ -326,7 +328,7 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
     summary:
       'A multi-dataset job was hard to read while editing it: the percentage breakdown lived in your head, the repeat field moved columns when you picked a second resolution, and three override blocks pushed everything else off screen. Each dataset now reports its share of the samples, the list ends with a mixed table, repeats have one fixed home, and the override blocks collapse to a status line.',
     bullets: [
-      'Each dataset shows its share of the samples and how over-represented it is, next to the effective samples per epoch. Over-representation compares the dataset\'s effective repeats with the job average, so equal repeats read 1.00× — including the multi-resolution case, where three resolutions at 1 repeat each contribute three times the image count.',
+      "Each dataset shows its share of the samples and how over-represented it is, next to the effective samples per epoch. Over-representation compares the dataset's effective repeats with the job average, so equal repeats read 1.00× — including the multi-resolution case, where three resolutions at 1 repeat each contribute three times the image count.",
       'A "Dataset mix" table closes the list: number, name, items, effective samples, share and over-representation per dataset, with totals. Resolutions are summed into one row; the per-dataset card is where the split stays visible. Regularization datasets are scored within their own stream, because they come from a separate loader on alternating steps.',
       'A "Per-resolution repeats" toggle replaces the field that moved columns. Off, there is one Repeats field for every resolution; on, a table lists the checked resolutions with a count each, sorted by resolution rather than by the order you ticked them. Turning it off keeps the highest value, so volume never drops silently and the count stays an integer.',
       'Timestep, Loss and Auxiliary Loss overrides collapse to a header with a one-line status ("inherit · linear", "pseudo_huber · bands 2", "3 overrides"). A template or an imported config opens what it sets, and an audit issue opens its own group so Jump shows the field. Collapsing no longer clears the overrides; each group has an explicit Inherit All.',
@@ -350,12 +352,12 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
     summary:
       'Loss Type was a property of the job, so a captionless seed or texture set had to train with the same residual metric as the curated character images. It is now optional per dataset, defaulting to inherit. That distinction is the point: curated images can stand a quadratic metric, while a donor set is mostly unlearnable per-image detail where a metric that stops growing with the error keeps that tail from steering the step.',
     bullets: [
-      'datasets[].loss_type accepts mse, mae or pseudo_huber and defaults to the job\'s Loss Type. Wavelet, band-weighted, stepped recovery and mean flow are rejected by name: they need extra inputs, batch statistics, or replace the whole step, so they cannot apply to part of a batch.',
+      "datasets[].loss_type accepts mse, mae or pseudo_huber and defaults to the job's Loss Type. Wavelet, band-weighted, stepped recovery and mean flow are rejected by name: they need extra inputs, batch statistics, or replace the whole step, so they cannot apply to part of a batch.",
       'It is applied per sample, not per batch, so a pooled or buckets-off run does not have to set batch size 1. That also removed the old "high-pass loss needs a homogeneous batch" restriction: bands are resolved per dataset too, and two datasets can share a batch with different band counts.',
       'The metric and the high-pass override are checked as a pair, so "loss_type: mae" on a job with global High-Pass Bands is an error instead of being silently replaced by a high-pass MSE.',
-      'Mixing metric types is not free: the batch loss is a mean, so it weights each sample by its loss value rather than by its share of the batch, and Pseudo-Huber with a small delta is numerically far smaller than MSE. Use the dataset\'s Loss Multiplier to balance them; the audit says when it matters and turns into a warning at delta 0.02 or below.',
+      "Mixing metric types is not free: the batch loss is a mean, so it weights each sample by its loss value rather than by its share of the batch, and Pseudo-Huber with a small delta is numerically far smaller than MSE. Use the dataset's Loss Multiplier to balance them; the audit says when it matters and turns into a warning at delta 0.02 or below.",
       'The per-dataset loss graph now reports what each dataset actually contributed. It used to write the batch scalar under every dataset in the batch, which was already wrong with a dataset loss multiplier and would have hidden the difference between two metrics.',
-      'Configurations that never read the loss type reject the override at job start rather than ignoring it: loss target source/unaugmented, guided loss, mean flow, and a dataset\'s own unconditional path. Every job log now prints the effective loss per dataset.',
+      "Configurations that never read the loss type reject the override at job start rather than ignoring it: loss target source/unaugmented, guided loss, mean flow, and a dataset's own unconditional path. Every job log now prints the effective loss per dataset.",
     ],
     date: '2026-11-18',
     kind: 'feature',
@@ -417,9 +419,7 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
     kind: 'feature',
     area: 'losses',
     commits: ['61659677'],
-    where: [
-      { label: 'New Job → Training → Loss Type → Pseudo-Huber Delta', href: '/jobs/new' },
-    ],
+    where: [{ label: 'New Job → Training → Loss Type → Pseudo-Huber Delta', href: '/jobs/new' }],
     configKeys: ['train.loss_pseudo_huber_delta', 'train.loss_pseudo_huber_sigma_scale'],
   },
   {
@@ -428,7 +428,7 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
     summary:
       'Three tools for using a large, captionless image set as a texture/seed dataset. The trainer now prints the expected sampling mix at startup, the Timestep Bias can be set per dataset so low-noise sampling only applies to the seed set, and an optional high-pass loss trains fine detail without teaching layout or identity.',
     bullets: [
-      'Startup now logs each dataset\'s share of draws, expected visits per image, and the chance an image is never drawn. Fractional repeats and seed-dataset ratios can be checked from the log instead of by hand.',
+      "Startup now logs each dataset's share of draws, expected visits per image, and the chance an image is never drawn. Fractional repeats and seed-dataset ratios can be checked from the log instead of by hand.",
       'Timestep Overrides gained a Timestep Bias select. A seed dataset can use Low Noise while the character dataset stays Balanced, and the audit flags values that the chosen timestep type ignores.',
       'High-Pass Bands replaces the diffusion loss with MSE on only the finest frequency bands of the error, so coarse structure carries no gradient. 0 keeps the normal loss; it requires Mean Squared Error. Use the per-dataset form so only the seed set is affected.',
       'Fixed a typo that made content_or_style_reg read content_or_style. Reg datasets still inherit the global bias by default, but can now be set independently.',
