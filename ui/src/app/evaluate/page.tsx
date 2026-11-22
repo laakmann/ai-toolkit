@@ -1723,7 +1723,7 @@ function EvaluatePageInner() {
     {
       value: 'activity',
       label: 'Queue',
-      count: queue.filter(item => ['pending', 'running', 'interrupted'].includes(item.status)).length,
+      count: queue.filter(item => ['pending', 'running', 'interrupted', 'error'].includes(item.status)).length,
       dot: batchRunning || unreadQueue > 0,
     },
     { value: 'recent', label: 'Recent', count: recentRuns.length, dot: unreadRecent > 0 },
