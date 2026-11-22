@@ -13,6 +13,7 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
       'Prompt, size, checkpoint, trigger, and seed edits are cached per image and restored when you navigate back. A fresh image resets to Aspect at the context’s megapixel default, so loading a run only asks before replacing an actual draft.',
       'The comparison mode (Target, Result, Overlay, Side by side) is remembered across images. The run strip can be sorted by generation order, newest first, checkpoint step, or seed, the arrow keys walk the strip, and the selected thumbnail is kept in view.',
       'Finished queue items leave the **Queue** tab automatically. The new **Recent** tab shows target and result thumbnails for completed runs and arrow keys move through it as an image index without jumping to Run.',
+      'Bulk queue actions work while a run is active: **Clear pending** removes waiting items, **Clear failed** removes errors, and **Clear all** removes everything except the active row.',
       'Runs can be starred and rated 1–5. The **Review** tab keeps those marks, which are stored beside the run with its target image and exact prompt.',
       'Every target and result pane has a download action with a descriptive filename that includes the job, step, source image, seed, and short run id.',
       'Dataset chips gained **All** and **None**, and Alt/Option-click shows only one dataset.',
@@ -23,7 +24,7 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
     date: '2026-11-21',
     kind: 'feature',
     area: 'ui',
-    commits: ['29ea6133', 'e6b67ee4', '37922c9d'],
+    commits: ['29ea6133', 'e6b67ee4', '37922c9d', '290199c0'],
     where: [
       { label: 'Evaluate → Recent', href: '/evaluate' },
       { label: 'Evaluate → Review', href: '/evaluate' },

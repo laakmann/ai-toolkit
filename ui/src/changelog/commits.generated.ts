@@ -5,12 +5,15 @@ import type { ChangelogCommit, ChangelogRange } from './types';
 export const CHANGELOG_BASE: ChangelogRange = {
   baseCommit: "4a7f28532ed6fe81d9f8c00718878bb3b8739015",
   baseVersion: "0.13.42",
-  headCommit: "37922c9df353d789b25a45ac224b416ac24527b1",
+  headCommit: "290199c0a032f546c16d57e2e3de671773c0c344",
   branch: "test",
   generatedAt: "2026-11-21",
 };
 
 export const CHANGELOG_COMMITS: ChangelogCommit[] = [
+  { hash: "290199c0a032f546c16d57e2e3de671773c0c344", shortHash: "290199c0", date: "2026-11-21", type: "fix", scope: "evaluate", subject: "clear pending queue items while a run is active" },
+  { hash: "1c4f42683eaac56abf7723e98fbf1e5bde7ff110", shortHash: "1c4f4268", date: "2026-11-21", type: "chore", scope: "evaluate", subject: "remove unused icon import" },
+  { hash: "6a0033377f3b9d6554a9364ee7759d059d79eddb", shortHash: "6a003337", date: "2026-11-21", type: "chore", scope: "changelog", subject: "include the queue count fix" },
   { hash: "37922c9df353d789b25a45ac224b416ac24527b1", shortHash: "37922c9d", date: "2026-11-21", type: "fix", scope: "evaluate", subject: "count failed queue items on the Queue tab" },
   { hash: "a68384951432eab0512c0d8dc854f03bb45a982f", shortHash: "a6838495", date: "2026-11-21", type: "chore", scope: "changelog", subject: "format entries" },
   { hash: "4dc8a7fca3108af0e537ff3c0278fe8c6264667d", shortHash: "4dc8a7fc", date: "2026-11-21", type: "chore", scope: "changelog", subject: "include the run strip fix" },
