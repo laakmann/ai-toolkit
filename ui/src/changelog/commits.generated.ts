@@ -5,12 +5,15 @@ import type { ChangelogCommit, ChangelogRange } from './types';
 export const CHANGELOG_BASE: ChangelogRange = {
   baseCommit: "4a7f28532ed6fe81d9f8c00718878bb3b8739015",
   baseVersion: "0.13.42",
-  headCommit: "e6b67ee404c649ceb811787df8bdf310d9fb181b",
+  headCommit: "37922c9df353d789b25a45ac224b416ac24527b1",
   branch: "test",
   generatedAt: "2026-11-21",
 };
 
 export const CHANGELOG_COMMITS: ChangelogCommit[] = [
+  { hash: "37922c9df353d789b25a45ac224b416ac24527b1", shortHash: "37922c9d", date: "2026-11-21", type: "fix", scope: "evaluate", subject: "count failed queue items on the Queue tab" },
+  { hash: "a68384951432eab0512c0d8dc854f03bb45a982f", shortHash: "a6838495", date: "2026-11-21", type: "chore", scope: "changelog", subject: "format entries" },
+  { hash: "4dc8a7fca3108af0e537ff3c0278fe8c6264667d", shortHash: "4dc8a7fc", date: "2026-11-21", type: "chore", scope: "changelog", subject: "include the run strip fix" },
   { hash: "e6b67ee404c649ceb811787df8bdf310d9fb181b", shortHash: "e6b67ee4", date: "2026-11-21", type: "fix", scope: "evaluate", subject: "keep the selected run visible and place the lightbox download cleanly" },
   { hash: "4b19d55177d4cf8530a64ab64d09a84a81fde19e", shortHash: "4b19d551", date: "2026-11-21", type: "chore", scope: "changelog", subject: "note the Evaluate review workflow" },
   { hash: "29ea6133ab3ee25a1541d95b6d3e24c109ff2edb", shortHash: "29ea6133", date: "2026-11-21", type: "feat", scope: "evaluate", subject: "streamline review workflow and add dataset job contexts" },
