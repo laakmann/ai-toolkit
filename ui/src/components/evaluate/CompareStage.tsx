@@ -365,8 +365,7 @@ export default function CompareStage({
                 href={lightbox.url}
                 download={lightbox.downloadName}
                 onClick={event => event.stopPropagation()}
-                className="absolute top-3 left-3 ml-2 z-10 p-2 rounded-full bg-gray-900/80 text-gray-300 hover:text-white"
-                style={{ left: 'auto', right: '3.5rem' }}
+                className="absolute top-3 right-16 z-10 p-2 rounded-full bg-gray-900/80 text-gray-300 hover:text-white"
                 title={`Download ${lightbox.downloadName}`}
               >
                 <Download className="w-5 h-5" />

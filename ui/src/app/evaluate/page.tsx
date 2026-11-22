@@ -262,6 +262,7 @@ function EvaluatePageInner() {
   const [compareMode, setCompareMode] = useState<CompareMode>(persisted.compareMode || 'side');
   const [seedMode, setSeedMode] = useState<EvalSeedMode>(persisted.seedMode || 'random');
   const [stripSort, setStripSort] = useState<EvalRunStripSort>(persisted.stripSort || 'oldest');
+  const selectedStripRef = useRef<HTMLButtonElement | null>(null);
   const [drafts, setDrafts] = useState<Record<string, EvaluateDraft>>(() => loadJsonMap(DRAFT_PREFIX));
   const [seedMemory, setSeedMemory] = useState<Record<string, number>>(() => loadJsonMap(SEED_PREFIX));
   const draftsRef = useRef(drafts);
@@ -921,6 +922,9 @@ function EvaluatePageInner() {
   );
 
   const stripRuns = useMemo(() => sortEvaluationRuns(imageRuns, stripSort), [imageRuns, stripSort]);
+  useEffect(() => {
+    selectedStripRef.current?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+  }, [selectedRunId, stripSort]);
 
   const reviewRuns = useMemo(
     () =>
@@ -2025,6 +2029,7 @@ function EvaluatePageInner() {
                       return (
                         <button
                           key={run.id}
+                          ref={selected ? selectedStripRef : undefined}
                           type="button"
                           onClick={() => void selectRun(run)}
                           title={`${run.checkpoint_label}\nCreated ${new Date(run.created_at).toLocaleString()}\n${
