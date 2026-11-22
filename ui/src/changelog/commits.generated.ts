@@ -5,12 +5,14 @@ import type { ChangelogCommit, ChangelogRange } from './types';
 export const CHANGELOG_BASE: ChangelogRange = {
   baseCommit: "4a7f28532ed6fe81d9f8c00718878bb3b8739015",
   baseVersion: "0.13.42",
-  headCommit: "c81aaf33a60c8fbc16c1f223f48212efb7b9e32e",
+  headCommit: "29ea6133ab3ee25a1541d95b6d3e24c109ff2edb",
   branch: "test",
   generatedAt: "2026-11-21",
 };
 
 export const CHANGELOG_COMMITS: ChangelogCommit[] = [
+  { hash: "29ea6133ab3ee25a1541d95b6d3e24c109ff2edb", shortHash: "29ea6133", date: "2026-11-21", type: "feat", scope: "evaluate", subject: "streamline review workflow and add dataset job contexts" },
+  { hash: "b7b55a8b66294d3c655ebe88ce35684f3dc44739", shortHash: "b7b55a8b", date: "2026-11-21", type: "chore", scope: "changelog", subject: "note the Evaluate prompt draft editor" },
   { hash: "c81aaf33a60c8fbc16c1f223f48212efb7b9e32e", shortHash: "c81aaf33", date: "2026-11-21", type: "fix", scope: "evaluate", subject: "edit a prompt draft instead of writing the dataset caption" },
   { hash: "df7dcb8a1521532ebcd243f258d8dcc2be8a11da", shortHash: "df7dcb8a", date: "2026-11-21", type: "chore", scope: "changelog", subject: "note the overlay comparison alignment fix" },
   { hash: "13403108ecbac72d147eb1fb385e80135526d9bf", shortHash: "13403108", date: "2026-11-21", type: "fix", scope: "evaluate", subject: "size the comparison frame to the pane so overlay stays aligned" },

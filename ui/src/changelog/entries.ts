@@ -4,13 +4,39 @@ export const CHANGELOG_REPO_URL = 'https://github.com/laakmann/ai-toolkit';
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    id: 'evaluate-review-workflow',
+    title: 'Evaluate remembers per-image drafts, separates the queue from recent results, and can use a job’s checkpoints with any dataset',
+    summary:
+      'Browsing Evaluate no longer produces routine replace-settings prompts. Each image keeps its own prompt and sampling draft, the queue clears finished runs into a Recent tab, results can be starred or rated for review, and dataset contexts can borrow a job’s LoRA checkpoints without editing that job.',
+    bullets: [
+      'Prompt, size, checkpoint, trigger, and seed edits are cached per image and restored when you navigate back. A fresh image resets to Aspect at the context’s megapixel default, so loading a run only asks before replacing an actual draft.',
+      'The comparison mode (Target, Result, Overlay, Side by side) is remembered across images. The run strip can be sorted by generation order, newest first, checkpoint step, or seed, and the arrow keys walk the strip.',
+      'Finished queue items leave the **Queue** tab automatically. The new **Recent** tab shows target and result thumbnails for completed runs and arrow keys move through it as an image index without jumping to Run.',
+      'Runs can be starred and rated 1–5. The **Review** tab keeps those marks, which are stored beside the run with its target image and exact prompt.',
+      'Every target and result pane has a download action with a descriptive filename that includes the job, step, source image, seed, and short run id.',
+      'Dataset chips gained **All** and **None**, and Alt/Option-click shows only one dataset.',
+      'The seed control toggles between Random (-1) and the seed remembered for the current image. A random run records its actual seed so switching to Fixed reproduces it.',
+      'A dataset context can now use **Job checkpoints**: pick any training job and Evaluate reads its model, sampling defaults, and checkpoints without changing the job config or its dataset list.',
+      'The read-only dataset caption moved into a collapsible Run section; the redundant Caption tab was removed.',
+    ],
+    date: '2026-11-21',
+    kind: 'feature',
+    area: 'ui',
+    commits: ['29ea6133'],
+    where: [
+      { label: 'Evaluate → Recent', href: '/evaluate' },
+      { label: 'Evaluate → Review', href: '/evaluate' },
+      { label: 'Documents → Evaluating checkpoints', href: '/docs?a=evaluate' },
+    ],
+  },
+  {
     id: 'evaluate-prompt-draft-editor',
     title: 'Evaluate edits a prompt draft and never writes the dataset caption',
     summary:
       'The caption editor opened from Evaluate used to save through the same endpoint as the Datasets page, silently overwriting the caption file next to the image. In Evaluate it is now a prompt draft: it still gives you the full-image box editor and Ideogram layout tools, but edits only change the prompt for the evaluation.',
     bullets: [
-      'The **Caption** tab remains a read-only view of the dataset caption, with **Use caption as prompt** as the explicit hand-off.',
-      '**Edit prompt & boxes** (Caption tab, comparison header, and Prompt panel) opens the editor in prompt-draft mode, labelled **Prompt draft — the dataset caption is not modified**.',
+      'The dataset caption is read-only in Evaluate, with **Use caption as prompt** as the explicit hand-off.',
+      '**Edit prompt & boxes** (Run caption section, comparison header, and Prompt panel) opens the editor in prompt-draft mode, labelled **Prompt draft — the dataset caption is not modified**.',
       'The save action reads **Use in prompt**, and draft mode hides image deletion entirely.',
       'Bounding boxes edited in the draft are used for the comparison overlay, so the preview matches what is sent to the engine.',
       'The Datasets page keeps the real caption editor and its existing write behavior.',
@@ -20,7 +46,7 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
     area: 'ui',
     commits: ['c81aaf33'],
     where: [
-      { label: 'Evaluate → Caption', href: '/evaluate' },
+      { label: 'Evaluate → Run', href: '/evaluate' },
       { label: 'Documents → Evaluating checkpoints', href: '/docs?a=evaluate' },
     ],
   },
