@@ -5,6 +5,7 @@ import {
   listEvaluationRuns,
   readEvaluationRun,
   saveEvaluationRun,
+  updateEvaluationReview,
   type EvalJobRef,
 } from '@/server/evaluationStore';
 import { resolveEvaluationRef } from '@/server/evaluationContexts';
@@ -92,6 +93,28 @@ export async function DELETE(request: Request) {
   try {
     await deleteEvaluationRun(job, runId);
     return NextResponse.json({ ok: true });
+  } catch (error) {
+    return errorResponse(error);
+  }
+}
+
+export async function PATCH(request: Request) {
+  let body: any;
+  try {
+    body = await request.json();
+  } catch {
+    return NextResponse.json({ error: 'Invalid JSON body' }, { status: 400 });
+  }
+  const job = await getJobRef(body?.jobId);
+  if (!job) return NextResponse.json({ error: 'Job not found' }, { status: 404 });
+  if (!body?.runId) return NextResponse.json({ error: 'runId is required' }, { status: 400 });
+
+  try {
+    const run = await updateEvaluationReview(job, String(body.runId), {
+      starred: typeof body.starred === 'boolean' ? body.starred : undefined,
+      rating: body.rating === null ? null : typeof body.rating === 'number' ? body.rating : undefined,
+    });
+    return NextResponse.json({ run });
   } catch (error) {
     return errorResponse(error);
   }

@@ -4,6 +4,7 @@ import path from 'path';
 import prisma from '@/server/prisma';
 import { getDatasetsRoot } from '@/server/settings';
 import { getJobDatasets, parseJobConfig } from '@/server/evaluationContext';
+import { getProcessConfig } from '@/helpers/previewJob';
 import { listStubContexts } from '@/server/evaluationContexts';
 
 export const dynamic = 'force-dynamic';
@@ -38,17 +39,20 @@ export async function GET() {
   });
 
   const jobsByDataset = new Map<string, AssociatedJob[]>();
+  const jobRows: Array<AssociatedJob & { supports_lora: boolean }> = [];
   await Promise.all(
     jobs.map(async job => {
       const config = parseJobConfig(job.job_config);
       if (!config) return;
-      const datasets = await getJobDatasets(config);
+      const process = getProcessConfig(config);
       const row = {
         id: job.id,
         name: job.name,
         status: job.status,
         updated_at: job.updated_at.toISOString(),
       };
+      jobRows.push({ ...row, supports_lora: !!process?.network && !!process?.model?.arch });
+      const datasets = await getJobDatasets(config);
       for (const dataset of datasets) {
         if (dataset.outside_root) continue;
         const list = jobsByDataset.get(dataset.name) || [];
@@ -63,8 +67,18 @@ export async function GET() {
     name,
     path: path.join(root, name),
     jobs: (jobsByDataset.get(name) || []).sort((a, b) => a.name.localeCompare(b.name)),
-    contexts: contexts.filter(context => context.dataset === name),
+    contexts: contexts
+      .filter(context => context.dataset === name)
+      .map(context => ({
+        id: context.id,
+        name: context.name,
+        arch: context.arch,
+        dataset: context.dataset,
+        updated_at: context.updated_at,
+        linked_job: context.linked_job || null,
+      })),
   }));
 
-  return NextResponse.json({ datasets, contexts });
+  jobRows.sort((a, b) => a.name.localeCompare(b.name));
+  return NextResponse.json({ datasets, contexts, jobs: jobRows });
 }

@@ -3,6 +3,8 @@ import path from 'path';
 import { createHash } from 'crypto';
 import prisma from '@/server/prisma';
 import { getDatasetsRoot } from '@/server/settings';
+import { getProcessConfig, previewSupport } from '@/helpers/previewJob';
+import { parseJobConfig } from '@/server/evaluationContext';
 import { getEvaluationRoot, getJobEvaluationFolder, isValidRunId, type EvalJobRef } from '@/server/evaluationStore';
 
 /**
@@ -24,15 +26,19 @@ export interface StubEvaluationContext {
   sample: Record<string, any>;
   trigger_word: string | null;
   jobConfig: Record<string, any>;
+  /** Optional read-only link to a training job whose model and checkpoints are used. */
+  linked_job?: EvalJobRef | null;
 }
 
 export interface CreateStubContextInput {
   name?: string;
   dataset: string;
-  arch: string;
+  arch?: string;
   model?: Record<string, any>;
   sample?: Record<string, any>;
   triggerWord?: string | null;
+  /** When set, use this job's model, sampling defaults, and checkpoints. */
+  jobId?: string | null;
 }
 
 export interface EvaluationRef {
@@ -65,9 +71,9 @@ const safeContextName = (value: string | undefined, dataset: string, arch: strin
   return raw.replace(/\s+/g, ' ').slice(0, 120) || `${dataset} · ${arch}`;
 };
 
-const contextIdFor = (dataset: string, arch: string, modelPath: string): string => {
+const contextIdFor = (dataset: string, arch: string, modelPath: string, jobId?: string | null): string => {
   const hash = createHash('sha1')
-    .update(`${dataset}\n${arch}\n${modelPath}`)
+    .update(`${dataset}\n${arch}\n${modelPath}\n${jobId || ''}`)
     .digest('hex')
     .slice(0, 12);
   return `ctx_${hash}`;
@@ -143,26 +149,14 @@ export const createStubContext = async (input: CreateStubContextInput): Promise<
   const stat = await fs.promises.stat(datasetPath).catch(() => null);
   if (!stat?.isDirectory()) throw new Error('Dataset not found');
 
-  const arch = String(input.arch || '').trim();
-  if (!arch) throw new Error('A model architecture is required');
-
-  const model: Record<string, any> = { ...(input.model || {}), arch };
-  const modelPath = typeof model.name_or_path === 'string' ? model.name_or_path : '';
-  const triggerWord =
-    typeof input.triggerWord === 'string' && input.triggerWord.trim() !== ''
-      ? input.triggerWord.trim()
-      : null;
-  const sample = { ...(input.sample || {}) };
-  const id = contextIdFor(dataset, arch, modelPath);
-  const requestedName = safeContextName(input.name, dataset, arch);
-  const existing = await readStubContext(id);
-  const name = existing?.name || requestedName;
-  const ref = { id, name };
-  const folder = await getJobEvaluationFolder(ref);
-  await fs.promises.mkdir(folder, { recursive: true });
-
-  const now = new Date().toISOString();
-  const jobConfig = {
+  const requestedJobId = typeof input.jobId === 'string' ? input.jobId.trim() : '';
+  let linkedJob: EvalJobRef | null = null;
+  let arch = String(input.arch || '').trim();
+  let model: Record<string, any> = { ...(input.model || {}) };
+  let sample: Record<string, any> = { ...(input.sample || {}) };
+  let triggerWord =
+    typeof input.triggerWord === 'string' && input.triggerWord.trim() !== '' ? input.triggerWord.trim() : null;
+  let jobConfig: Record<string, any> = {
     config: {
       process: [
         {
@@ -174,6 +168,61 @@ export const createStubContext = async (input: CreateStubContextInput): Promise<
       ],
     },
   };
+
+  if (requestedJobId) {
+    const job = await prisma.job.findUnique({
+      where: { id: requestedJobId },
+      select: { id: true, name: true, job_config: true },
+    });
+    if (!job) throw new Error('Linked job not found');
+    const jobConfigValue = parseJobConfig(job.job_config);
+    const process = getProcessConfig(jobConfigValue);
+    if (!process?.model?.arch) throw new Error('The linked job has no model architecture recorded.');
+    if (!process.network || typeof process.network !== 'object') {
+      throw new Error('The linked job does not train a LoRA, so it has no checkpoints to evaluate with.');
+    }
+    const support = previewSupport(jobConfigValue);
+    if (!support.supported) throw new Error(support.reason || 'The linked job cannot be previewed.');
+
+    linkedJob = { id: job.id, name: job.name };
+    arch = String(process.model.arch);
+    model = { ...(process.model || {}) };
+    sample = { ...(process.sample || {}) };
+    delete sample.samples;
+    delete sample.prompts;
+    if (!triggerWord) {
+      const jobTrigger =
+        typeof process.train?.trigger_word === 'string' && process.train.trigger_word.trim() !== ''
+          ? process.train.trigger_word.trim()
+          : null;
+      triggerWord = jobTrigger;
+    }
+    jobConfig = {
+      config: {
+        process: [
+          {
+            model,
+            network: process.network,
+            train: process.train || null,
+            sample,
+          },
+        ],
+      },
+    };
+  }
+
+  if (!arch) throw new Error('A model architecture is required');
+  model = { ...model, arch };
+  const modelPath = typeof model.name_or_path === 'string' ? model.name_or_path : '';
+  const id = contextIdFor(dataset, arch, modelPath, linkedJob?.id);
+  const requestedName = safeContextName(input.name, dataset, linkedJob?.name || arch);
+  const existing = await readStubContext(id);
+  const name = existing?.name || requestedName;
+  const ref = { id, name };
+  const folder = await getJobEvaluationFolder(ref);
+  await fs.promises.mkdir(folder, { recursive: true });
+
+  const now = new Date().toISOString();
   const context: StubEvaluationContext = {
     version: 1,
     id,
@@ -187,6 +236,7 @@ export const createStubContext = async (input: CreateStubContextInput): Promise<
     sample,
     trigger_word: triggerWord,
     jobConfig,
+    linked_job: linkedJob,
   };
   await writeJsonAtomic(path.join(folder, CONTEXT_FILE), context);
   return context;

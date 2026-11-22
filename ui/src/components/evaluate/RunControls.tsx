@@ -2,7 +2,7 @@
 
 import { Ban, Loader2, Pause, RotateCcw, Sparkles, Tags } from 'lucide-react';
 import { NumberInput, TextAreaInput } from '@/components/formInputs';
-import { aspectDrift, aspectLabel } from '@/helpers/evaluation';
+import { aspectDrift, aspectLabel, type EvalSeedMode } from '@/helpers/evaluation';
 import type { CheckpointChoice } from '@/helpers/previewJob';
 import type { EvalSampleSettings, SizeMode, TriggerMode } from './types';
 
@@ -27,6 +27,9 @@ interface Props {
   onMegapixelsChange: (value: number) => void;
   sizeMultiple: number;
   generatedSize: { width: number; height: number };
+  seedMode: EvalSeedMode;
+  onSeedModeChange: (mode: EvalSeedMode) => void;
+  knownSeed: number | null;
   triggerWord: string | null;
   triggerMode: TriggerMode;
   onTriggerModeChange: (mode: TriggerMode) => void;
@@ -87,6 +90,9 @@ export default function RunControls({
   onMegapixelsChange,
   sizeMultiple,
   generatedSize,
+  seedMode,
+  onSeedModeChange,
+  knownSeed,
   triggerWord,
   triggerMode,
   onTriggerModeChange,
@@ -103,8 +109,11 @@ export default function RunControls({
   onEditPrompt,
 }: Props) {
   const targetLabel =
-    targetWidth && targetHeight ? `${targetWidth}×${targetHeight} · ${aspectLabel(targetWidth, targetHeight)}` : 'unknown';
-  const drift = targetWidth && targetHeight ? aspectDrift(targetWidth, targetHeight, generatedSize.width, generatedSize.height) : 0;
+    targetWidth && targetHeight
+      ? `${targetWidth}×${targetHeight} · ${aspectLabel(targetWidth, targetHeight)}`
+      : 'unknown';
+  const drift =
+    targetWidth && targetHeight ? aspectDrift(targetWidth, targetHeight, generatedSize.width, generatedSize.height) : 0;
 
   return (
     <div className="space-y-2">
@@ -156,7 +165,10 @@ export default function RunControls({
             <span className="text-[10px] text-emerald-400">caption</span>
           )}
           {settingsDirtySinceRun && (
-            <span className="rounded bg-amber-950/60 text-amber-200 px-1 py-0.5 text-[10px]" title="Sampling settings differ from the loaded run">
+            <span
+              className="rounded bg-amber-950/60 text-amber-200 px-1 py-0.5 text-[10px]"
+              title="Sampling settings differ from the loaded run"
+            >
               settings edited
             </span>
           )}
@@ -187,7 +199,10 @@ export default function RunControls({
         />
         {loadedRunLabel && (
           <div className="flex items-center gap-2 text-[10px] text-gray-500">
-            <span className="rounded bg-gray-950/80 px-1 py-0.5 text-blue-300" title="Prompt and settings loaded from this run">
+            <span
+              className="rounded bg-gray-950/80 px-1 py-0.5 text-blue-300"
+              title="Prompt and settings loaded from this run"
+            >
               loaded from run
             </span>
             <span className="truncate flex-1" title={loadedRunLabel}>
@@ -223,10 +238,18 @@ export default function RunControls({
           </span>
         </div>
         <div className="flex gap-1">
-          <ModeButton active={sizeMode === 'aspect'} onClick={() => onSizeModeChange('aspect')} title="Preserve aspect at the requested megapixels">
+          <ModeButton
+            active={sizeMode === 'aspect'}
+            onClick={() => onSizeModeChange('aspect')}
+            title="Preserve aspect at the requested megapixels"
+          >
             Aspect
           </ModeButton>
-          <ModeButton active={sizeMode === 'exact'} onClick={() => onSizeModeChange('exact')} title="Use the target's own size, rounded down to the model multiple">
+          <ModeButton
+            active={sizeMode === 'exact'}
+            onClick={() => onSizeModeChange('exact')}
+            title="Use the target's own size, rounded down to the model multiple"
+          >
             Exact
           </ModeButton>
           <ModeButton active={sizeMode === 'custom'} onClick={() => onSizeModeChange('custom')}>
@@ -289,7 +312,11 @@ export default function RunControls({
         <div className="flex items-center justify-between text-[10px] text-gray-600">
           <span>Model multiple: {sizeMultiple}px</span>
           {sizeMode !== 'aspect' && (
-            <button type="button" onClick={() => onSizeModeChange('aspect')} className="text-blue-300 hover:text-blue-200">
+            <button
+              type="button"
+              onClick={() => onSizeModeChange('aspect')}
+              className="text-blue-300 hover:text-blue-200"
+            >
               Reset to target aspect
             </button>
           )}
@@ -317,13 +344,49 @@ export default function RunControls({
             min={1}
             max={30}
           />
-          <NumberInput
-            label="Seed (-1 random)"
-            value={sample.seed}
-            onChange={value => onSampleChange({ seed: Math.min(4294967295, Math.max(-1, value || -1)) })}
-            min={-1}
-            max={4294967295}
-          />
+        </div>
+        <div className="rounded border border-gray-800 bg-gray-950/50 p-2 space-y-1.5">
+          <div className="flex items-center gap-2">
+            <span className="text-[10px] uppercase tracking-wide text-gray-500 flex-1">Seed</span>
+            <div className="flex rounded border border-gray-800 overflow-hidden">
+              <button
+                type="button"
+                onClick={() => onSeedModeChange('random')}
+                className={`px-2 py-0.5 text-[10px] ${
+                  seedMode === 'random' ? 'bg-blue-950/60 text-blue-200' : 'text-gray-500 hover:bg-gray-900'
+                }`}
+                title="Use a fresh random seed for each run"
+              >
+                Random
+              </button>
+              <button
+                type="button"
+                onClick={() => onSeedModeChange('fixed')}
+                className={`px-2 py-0.5 text-[10px] ${
+                  seedMode === 'fixed' ? 'bg-blue-950/60 text-blue-200' : 'text-gray-500 hover:bg-gray-900'
+                }`}
+                title="Reuse the seed remembered for this image"
+              >
+                Fixed
+              </button>
+            </div>
+          </div>
+          {seedMode === 'fixed' ? (
+            <NumberInput
+              label=""
+              value={sample.seed}
+              onChange={value => onSampleChange({ seed: Math.min(4294967295, Math.max(0, value || 0)) })}
+              min={0}
+              max={4294967295}
+            />
+          ) : (
+            <p
+              className="text-[10px] text-gray-500"
+              title="The last known seed is remembered so switching to Fixed reproduces it"
+            >
+              Fresh seed each run{knownSeed != null ? ` · last ${knownSeed}` : ''}
+            </p>
+          )}
         </div>
         <TextAreaInput
           label="Negative prompt"
@@ -334,7 +397,10 @@ export default function RunControls({
       </div>
 
       {warnings.map(warning => (
-        <div key={warning} className="rounded border border-amber-900 bg-amber-950/30 px-2 py-1 text-[10px] text-amber-200">
+        <div
+          key={warning}
+          className="rounded border border-amber-900 bg-amber-950/30 px-2 py-1 text-[10px] text-amber-200"
+        >
           {warning}
         </div>
       ))}

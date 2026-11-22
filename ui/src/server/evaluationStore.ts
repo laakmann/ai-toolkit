@@ -33,6 +33,13 @@ export interface EvalPromotion {
   at: string;
 }
 
+export interface EvalRunReview {
+  starred?: boolean;
+  /** 1-5, or null when unrated. */
+  rating?: number | null;
+  updated_at?: string;
+}
+
 export interface EvalRunSettings {
   version: 1;
   run_id: string;
@@ -54,6 +61,7 @@ export interface EvalRunSettings {
   sample: Record<string, any>;
   result: Record<string, any>;
   promotions: EvalPromotion[];
+  review?: EvalRunReview;
 }
 
 export interface EvalRunSummary {
@@ -75,6 +83,8 @@ export interface EvalRunSummary {
   parent_run_id: string | null;
   result_path: string;
   promotions: EvalPromotion[];
+  starred: boolean;
+  rating: number | null;
 }
 
 export interface SaveRunInput {
@@ -110,7 +120,10 @@ const PROMPT_FILE = 'prompt.txt';
 const SOURCE_PROMPT_FILE = 'source-prompt.txt';
 
 const safeSegment = (value: string, fallback: string): string => {
-  const cleaned = value.replace(/[^A-Za-z0-9._-]+/g, '_').replace(/^\.+/, '').slice(0, 120);
+  const cleaned = value
+    .replace(/[^A-Za-z0-9._-]+/g, '_')
+    .replace(/^\.+/, '')
+    .slice(0, 120);
   return cleaned || fallback;
 };
 
@@ -170,6 +183,11 @@ const summaryFromSettings = (settings: EvalRunSettings): EvalRunSummary => ({
   parent_run_id: settings.prompt?.parent_run_id || null,
   result_path: '',
   promotions: Array.isArray(settings.promotions) ? settings.promotions : [],
+  starred: settings.review?.starred === true,
+  rating:
+    typeof settings.review?.rating === 'number' && settings.review.rating >= 1 && settings.review.rating <= 5
+      ? settings.review.rating
+      : null,
 });
 
 /**
@@ -320,9 +338,7 @@ export const readEvaluationRun = async (job: EvalJobRef, runId: string): Promise
   const settings = await readJson<EvalRunSettings>(path.join(runFolder, SETTINGS_FILE));
   if (!settings) throw new EvaluationStoreError('Run not found', 404);
   const prompt = await fs.promises.readFile(path.join(runFolder, PROMPT_FILE), 'utf8').catch(() => '');
-  const sourcePrompt = await fs.promises
-    .readFile(path.join(runFolder, SOURCE_PROMPT_FILE), 'utf8')
-    .catch(() => prompt);
+  const sourcePrompt = await fs.promises.readFile(path.join(runFolder, SOURCE_PROMPT_FILE), 'utf8').catch(() => prompt);
   let resultPath = path.join(runFolder, 'image.png');
   try {
     const names = await fs.promises.readdir(runFolder);
@@ -340,6 +356,53 @@ export const deleteEvaluationRun = async (job: EvalJobRef, runId: string): Promi
     throw new EvaluationStoreError('Invalid run path', 400);
   }
   await fs.promises.rm(runFolder, { recursive: true, force: true });
+};
+
+const resultImagePath = async (runFolder: string): Promise<string> => {
+  let resultPath = path.join(runFolder, 'image.png');
+  try {
+    const names = await fs.promises.readdir(runFolder);
+    const imageName = names.find(name => /^image\.[A-Za-z0-9]+$/.test(name));
+    if (imageName) resultPath = path.join(runFolder, imageName);
+  } catch {
+    // keep fallback
+  }
+  return resultPath;
+};
+
+export interface EvalReviewInput {
+  starred?: boolean;
+  rating?: number | null;
+}
+
+/**
+ * Update the Review tickler for a run. Kept in settings.json next to the run so
+ * the target image path and the exact prompt remain attached to the mark.
+ */
+export const updateEvaluationReview = async (
+  job: EvalJobRef,
+  runId: string,
+  input: EvalReviewInput,
+): Promise<EvalRunSummary> => {
+  const runFolder = await getRunFolder(job, runId);
+  const settings = await readJson<EvalRunSettings>(path.join(runFolder, SETTINGS_FILE));
+  if (!settings) throw new EvaluationStoreError('Run not found', 404);
+
+  const review: EvalRunReview = { ...(settings.review || {}) };
+  if (typeof input.starred === 'boolean') review.starred = input.starred;
+  if (input.rating === null) {
+    delete review.rating;
+  } else if (typeof input.rating === 'number' && Number.isFinite(input.rating)) {
+    review.rating = Math.max(1, Math.min(5, Math.round(input.rating)));
+  }
+  review.updated_at = new Date().toISOString();
+
+  const next: EvalRunSettings = { ...settings, review };
+  await writeJsonAtomic(path.join(runFolder, SETTINGS_FILE), next);
+  return {
+    ...summaryFromSettings(next),
+    result_path: await resultImagePath(runFolder),
+  };
 };
 
 const safeDatasetName = (value: unknown): string => {

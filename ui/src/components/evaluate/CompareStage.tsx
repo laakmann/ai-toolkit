@@ -2,7 +2,7 @@
 
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Columns2, Layers, Maximize2, Square, X } from 'lucide-react';
+import { Columns2, Download, Layers, Maximize2, Square, X } from 'lucide-react';
 import { TransformComponent, TransformWrapper } from 'react-zoom-pan-pinch';
 import BoundingBoxOverlay, { type OverlayBox } from '@/components/BoundingBoxOverlay';
 import { aspectLabel, fitWithin } from '@/helpers/evaluation';
@@ -15,6 +15,7 @@ interface MediaInfo {
   width?: number | null;
   height?: number | null;
   filename?: string;
+  downloadName?: string;
 }
 
 interface Props {
@@ -24,12 +25,12 @@ interface Props {
   prompt?: string;
   sourcePrompt?: string;
   promptModified?: boolean;
+  mode: CompareMode;
+  onModeChange: (mode: CompareMode) => void;
 }
 
 const dims = (media: MediaInfo) =>
-  media.width && media.height
-    ? `${media.width}×${media.height} · ${aspectLabel(media.width, media.height)}`
-    : '';
+  media.width && media.height ? `${media.width}×${media.height} · ${aspectLabel(media.width, media.height)}` : '';
 
 /**
  * Measure the image area and return the largest frame that preserves the
@@ -69,8 +70,7 @@ function MediaPane({
   empty: string;
 }) {
   const [natural, setNatural] = useState<{ url: string; width: number; height: number } | null>(null);
-  const metadataRatio =
-    media?.width && media?.height ? media.width / media.height : 0;
+  const metadataRatio = media?.width && media?.height ? media.width / media.height : 0;
   const naturalRatio = natural && natural.url === media?.url ? natural.width / natural.height : 0;
   const { ref: boxRef, size } = useFitBox(metadataRatio || naturalRatio, media?.url);
 
@@ -88,6 +88,16 @@ function MediaPane({
           {media.label}
         </span>
         <span className="text-gray-500 hidden sm:inline">{dims(media)}</span>
+        {media.downloadName && (
+          <a
+            href={media.url}
+            download={media.downloadName}
+            className="text-gray-500 hover:text-gray-200"
+            title={`Download ${media.downloadName}`}
+          >
+            <Download className="w-3.5 h-3.5" />
+          </a>
+        )}
         {media.filename && (
           <a
             href={media.url}
@@ -133,35 +143,34 @@ function MediaPane({
   );
 }
 
-export default function CompareStage({ target, result, boxes, prompt, sourcePrompt, promptModified }: Props) {
-  const [mode, setMode] = useState<CompareMode>('side');
+export default function CompareStage({
+  target,
+  result,
+  boxes,
+  prompt,
+  sourcePrompt,
+  promptModified,
+  mode,
+  onModeChange,
+}: Props) {
   const [overlay, setOverlay] = useState(50);
   const [lightbox, setLightbox] = useState<MediaInfo | null>(null);
   const [mounted, setMounted] = useState(false);
   const [showBoxes, setShowBoxes] = useState(true);
   const [targetNatural, setTargetNatural] = useState<{ url: string; width: number; height: number } | null>(null);
-  const lastResultRef = useRef<string | null>(null);
   const overlayFrameRef = useRef<HTMLDivElement | null>(null);
   const overlayDraggingRef = useRef(false);
 
   useEffect(() => setMounted(true), []);
-  useEffect(() => {
-    if (!result) setMode('target');
-    else if (lastResultRef.current !== result.url) setMode('side');
-    lastResultRef.current = result?.url || null;
-  }, [result?.url]);
 
-  const targetMetadataRatio =
-    target.width && target.height ? target.width / target.height : 0;
+  const effectiveMode: CompareMode = !result && mode !== 'target' ? 'target' : mode;
+
+  const targetMetadataRatio = target.width && target.height ? target.width / target.height : 0;
   const targetNaturalRatio =
     targetNatural && targetNatural.url === target.url ? targetNatural.width / targetNatural.height : 0;
-  const resultMetadataRatio =
-    result?.width && result?.height ? result.width / result.height : 0;
+  const resultMetadataRatio = result?.width && result?.height ? result.width / result.height : 0;
   const overlayRatio = targetMetadataRatio || targetNaturalRatio || resultMetadataRatio || 1;
-  const { ref: overlayBoxRef, size: overlaySize } = useFitBox(
-    overlayRatio,
-    `${result?.url || ''}:${mode}`,
-  );
+  const { ref: overlayBoxRef, size: overlaySize } = useFitBox(overlayRatio, `${result?.url || ''}:${mode}`);
 
   const setOverlayFromClientX = (clientX: number) => {
     const rect = overlayFrameRef.current?.getBoundingClientRect();
@@ -186,10 +195,10 @@ export default function CompareStage({ target, result, boxes, prompt, sourceProm
               key={entry.value}
               type="button"
               disabled={entry.disabled}
-              onClick={() => setMode(entry.value)}
+              onClick={() => onModeChange(entry.value)}
               title={entry.label}
               className={`px-2 py-1 text-[11px] flex items-center gap-1 disabled:opacity-30 ${
-                mode === entry.value ? 'bg-gray-700 text-gray-100' : 'text-gray-400 hover:bg-gray-800'
+                effectiveMode === entry.value ? 'bg-gray-700 text-gray-100' : 'text-gray-400 hover:bg-gray-800'
               }`}
             >
               {entry.icon}
@@ -218,30 +227,22 @@ export default function CompareStage({ target, result, boxes, prompt, sourceProm
       </div>
 
       <div className="flex-1 min-h-0 flex gap-2 p-2">
-        {mode === 'side' && (
+        {effectiveMode === 'side' && (
           <>
-            <MediaPane
-              media={target}
-              boxes={showBoxes ? boxes : null}
-              onExpand={setLightbox}
-              empty="Select an image"
-            />
+            <MediaPane media={target} boxes={showBoxes ? boxes : null} onExpand={setLightbox} empty="Select an image" />
             <MediaPane media={result} onExpand={setLightbox} empty="No evaluation result yet" />
           </>
         )}
 
-        {mode === 'target' && (
-          <MediaPane
-            media={target}
-            boxes={showBoxes ? boxes : null}
-            onExpand={setLightbox}
-            empty="Select an image"
-          />
+        {effectiveMode === 'target' && (
+          <MediaPane media={target} boxes={showBoxes ? boxes : null} onExpand={setLightbox} empty="Select an image" />
         )}
 
-        {mode === 'result' && <MediaPane media={result} onExpand={setLightbox} empty="No evaluation result yet" />}
+        {effectiveMode === 'result' && (
+          <MediaPane media={result} onExpand={setLightbox} empty="No evaluation result yet" />
+        )}
 
-        {mode === 'overlay' && result && (
+        {effectiveMode === 'overlay' && result && (
           <div className="flex-1 min-w-0 flex flex-col bg-black/30 rounded-lg border border-gray-800 overflow-hidden">
             <div className="shrink-0 flex items-center gap-2 px-2 py-1 text-[11px] text-gray-400 border-b border-gray-800">
               <span className="truncate flex-1" title={`${target.label} ↔ ${result.label}`}>
@@ -359,6 +360,18 @@ export default function CompareStage({ target, result, boxes, prompt, sourceProm
             <div className="absolute top-3 left-3 z-10 text-xs text-gray-400 bg-gray-950/80 rounded px-2 py-1">
               {lightbox.label} {dims(lightbox)}
             </div>
+            {lightbox.downloadName && (
+              <a
+                href={lightbox.url}
+                download={lightbox.downloadName}
+                onClick={event => event.stopPropagation()}
+                className="absolute top-3 left-3 ml-2 z-10 p-2 rounded-full bg-gray-900/80 text-gray-300 hover:text-white"
+                style={{ left: 'auto', right: '3.5rem' }}
+                title={`Download ${lightbox.downloadName}`}
+              >
+                <Download className="w-5 h-5" />
+              </a>
+            )}
             <div className="w-full h-full p-4" onClick={event => event.stopPropagation()}>
               <TransformWrapper initialScale={1} minScale={1} maxScale={8} wheel={{ step: 0.2 }}>
                 <TransformComponent wrapperClass="!w-full !h-full" contentClass="!w-full !h-full">

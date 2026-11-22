@@ -11,6 +11,10 @@ export const MEGAPIXEL = 1_000_000;
 export const DEFAULT_EVAL_MEGAPIXELS = 1;
 export const DEFAULT_EVAL_AREA = DEFAULT_EVAL_MEGAPIXELS * MEGAPIXEL;
 export const DEFAULT_EVAL_MULTIPLE = 16;
+export const STANDARD_EVAL_MEGAPIXELS = [0.5, 1, 2, 4] as const;
+
+export type EvalSeedMode = 'random' | 'fixed';
+export type EvalRunStripSort = 'oldest' | 'newest' | 'step' | 'seed';
 
 /**
  * Pixel multiples used by each model's spatial buckets. Values mirror
@@ -85,7 +89,12 @@ export const aspectDrift = (
   generatedWidth?: number | null,
   generatedHeight?: number | null,
 ): number => {
-  if (!isPositive(targetWidth) || !isPositive(targetHeight) || !isPositive(generatedWidth) || !isPositive(generatedHeight)) {
+  if (
+    !isPositive(targetWidth) ||
+    !isPositive(targetHeight) ||
+    !isPositive(generatedWidth) ||
+    !isPositive(generatedHeight)
+  ) {
     return 0;
   }
   const target = targetWidth / targetHeight;
@@ -172,11 +181,7 @@ export const sizeForAspect = (
 };
 
 /** The target's own size, reduced to the model's required multiple. */
-export const exactSizeForTarget = (
-  width: number,
-  height: number,
-  multiple = DEFAULT_EVAL_MULTIPLE,
-): Size => ({
+export const exactSizeForTarget = (width: number, height: number, multiple = DEFAULT_EVAL_MULTIPLE): Size => ({
   width: floorToMultiple(width, multiple),
   height: floorToMultiple(height, multiple),
 });
@@ -268,4 +273,123 @@ export const loraDisplayLabel = (filePath: string, fallbackName?: string | null)
   const step = Number(match[2]);
   const named = /_\d{9}_LoRA$/i.test(filename);
   return `${job} · ${checkpointLabel(step, named)}`;
+};
+
+/**
+ * Work out which size control produced a run, so loading a run that was made
+ * in Aspect/Exact mode does not look like a one-off Custom size. The returned
+ * megapixels are only meaningful for Aspect mode.
+ */
+export const inferSizeMode = (
+  targetWidth: number | null | undefined,
+  targetHeight: number | null | undefined,
+  width: number | null | undefined,
+  height: number | null | undefined,
+  { multiple = DEFAULT_EVAL_MULTIPLE, preferredMegapixels }: { multiple?: number; preferredMegapixels?: number } = {},
+): { mode: 'aspect' | 'exact' | 'custom'; megapixels: number | null } => {
+  if (!isPositive(targetWidth) || !isPositive(targetHeight) || !isPositive(width) || !isPositive(height)) {
+    return { mode: 'custom', megapixels: null };
+  }
+  const candidates = [...(isPositive(preferredMegapixels) ? [preferredMegapixels] : []), ...STANDARD_EVAL_MEGAPIXELS];
+  const tried = new Set<number>();
+  for (const areaMegapixels of candidates) {
+    if (tried.has(areaMegapixels)) continue;
+    tried.add(areaMegapixels);
+    const size = sizeForAspect(targetWidth, targetHeight, {
+      area: areaMegapixels * MEGAPIXEL,
+      multiple,
+    });
+    if (size.width === width && size.height === height) {
+      return { mode: 'aspect', megapixels: areaMegapixels };
+    }
+  }
+  const exact = exactSizeForTarget(targetWidth, targetHeight, multiple);
+  if (exact.width === width && exact.height === height) return { mode: 'exact', megapixels: null };
+  return { mode: 'custom', megapixels: null };
+};
+
+/** The seed actually sent to the engine for the current mode. */
+export const effectiveSeed = (seed: number | null | undefined, mode: EvalSeedMode): number =>
+  mode === 'random' ? -1 : typeof seed === 'number' && Number.isFinite(seed) ? seed : -1;
+
+export interface SortableEvalRun {
+  id: string;
+  created_at: string;
+  checkpoint_step?: number | null;
+  seed?: number | null;
+}
+
+/**
+ * Order the bottom run strip. "Oldest first" is the generation order and is
+ * the default; "Newest first" is the order most run histories use.
+ */
+export const sortEvaluationRuns = <T extends SortableEvalRun>(runs: readonly T[], sort: EvalRunStripSort): T[] => {
+  const copy = [...runs];
+  const byCreated = (a: T, b: T) => a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id);
+  copy.sort((a, b) => {
+    if (sort === 'oldest') return byCreated(a, b);
+    if (sort === 'newest') return byCreated(b, a);
+    if (sort === 'step') {
+      const as = typeof a.checkpoint_step === 'number' ? a.checkpoint_step : -1;
+      const bs = typeof b.checkpoint_step === 'number' ? b.checkpoint_step : -1;
+      return as - bs || byCreated(a, b);
+    }
+    const as = typeof a.seed === 'number' ? a.seed : -1;
+    const bs = typeof b.seed === 'number' ? b.seed : -1;
+    return as - bs || byCreated(a, b);
+  });
+  return copy;
+};
+
+const safeFilenamePart = (value: string | null | undefined, fallback: string, takeBasename = true): string => {
+  const raw = String(value ?? '');
+  const cleaned = (takeBasename ? raw.split(/[\\/]/).pop()! : raw)
+    .replace(/\.[^/.]+$/, '')
+    .replace(/[^A-Za-z0-9._-]+/g, '_')
+    .replace(/^[._-]+|[._-]+$/g, '')
+    .slice(0, 64);
+  return cleaned || fallback;
+};
+
+const filenameExtension = (value: string | null | undefined): string => {
+  const match = /(\.[A-Za-z0-9]+)$/.exec(String(value ?? ''));
+  return match ? match[1].toLowerCase() : '.png';
+};
+
+/** A descriptive, collision-resistant name for a dataset target image. */
+export const evaluationTargetFilename = (input: {
+  dataset?: string | null;
+  filename?: string | null;
+  width?: number | null;
+  height?: number | null;
+}): string => {
+  const stem = safeFilenamePart(input.filename, 'target');
+  const dataset = input.dataset ? `${safeFilenamePart(input.dataset, 'dataset', false)}_` : '';
+  const dims = input.width && input.height ? `_${input.width}x${input.height}` : '';
+  return `target_${dataset}${stem}${dims}${filenameExtension(input.filename)}`;
+};
+
+/**
+ * A descriptive result name. The short run id makes repeats of the same
+ * prompt/seed unique, so downloading several results cannot overwrite one
+ * another in the browser's download folder.
+ */
+export const evaluationResultFilename = (input: {
+  jobName?: string | null;
+  checkpointLabel?: string | null;
+  checkpointStep?: number | null;
+  sourceFilename?: string | null;
+  seed?: number | null;
+  runId: string;
+  resultPath?: string | null;
+}): string => {
+  const job = safeFilenamePart(input.jobName, 'evaluation', false);
+  const step =
+    typeof input.checkpointStep === 'number'
+      ? `step${input.checkpointStep}`
+      : safeFilenamePart(input.checkpointLabel, 'base', false);
+  const source = safeFilenamePart(input.sourceFilename, 'source');
+  const seed = typeof input.seed === 'number' && Number.isFinite(input.seed) ? `seed${input.seed}` : 'seed-random';
+  const id = safeFilenamePart(input.runId.slice(-10), 'run');
+  return `eval_${job}_${step}_${source}_${seed}_${id}${filenameExtension(input.resultPath)}`;
 };

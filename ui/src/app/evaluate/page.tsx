@@ -14,16 +14,19 @@ import {
   Play,
   RefreshCw,
   Sparkles,
+  Star,
 } from 'lucide-react';
 import { TopBar } from '@/components/layout';
 import { openConfirm } from '@/components/ConfirmModal';
 import DatasetImageViewer from '@/components/DatasetImageViewer';
-import CompareStage from '@/components/evaluate/CompareStage';
+import CompareStage, { type CompareMode } from '@/components/evaluate/CompareStage';
 import ImageBrowser, { type SearchScope } from '@/components/evaluate/ImageBrowser';
 import RunControls from '@/components/evaluate/RunControls';
 import RunHistory from '@/components/evaluate/RunHistory';
 import BatchDialog from '@/components/evaluate/BatchDialog';
 import ActivityPanel from '@/components/evaluate/ActivityPanel';
+import RunListPanel from '@/components/evaluate/RunListPanel';
+import RunReviewControls from '@/components/evaluate/RunReviewControls';
 import ContextDialog from '@/components/evaluate/ContextDialog';
 import PromoteDialog from '@/components/evaluate/PromoteDialog';
 import type {
@@ -39,7 +42,19 @@ import type {
   TriggerMode,
 } from '@/components/evaluate/types';
 import { buildPreviewPayload, type CheckpointChoice } from '@/helpers/previewJob';
-import { MEGAPIXEL, exactSizeForTarget, promptsMatch, sizeForAspect } from '@/helpers/evaluation';
+import {
+  MEGAPIXEL,
+  effectiveSeed,
+  evaluationResultFilename,
+  evaluationTargetFilename,
+  exactSizeForTarget,
+  inferSizeMode,
+  promptsMatch,
+  sizeForAspect,
+  sortEvaluationRuns,
+  type EvalRunStripSort,
+  type EvalSeedMode,
+} from '@/helpers/evaluation';
 import { parseBoundingBoxes } from '@/components/BoundingBoxOverlay';
 import { encodeFilePathForUrl, getFilename } from '@/utils/basic';
 import { apiClient } from '@/utils/api';
@@ -70,20 +85,58 @@ interface PersistedEvaluateState {
   tab?: RightTab;
   megapixels?: number;
   triggerMode?: TriggerMode;
+  compareMode?: CompareMode;
+  seedMode?: EvalSeedMode;
+  stripSort?: EvalRunStripSort;
 }
 
-type RightTab = 'run' | 'history' | 'activity' | 'caption';
+type RightTab = 'run' | 'history' | 'activity' | 'recent' | 'review';
+
+interface EvaluateDraft {
+  prompt?: string;
+  sample?: EvalSampleSettings;
+  sizeMode?: SizeMode;
+  megapixels?: number;
+  checkpointPath?: string;
+  triggerMode?: TriggerMode;
+  updatedAt?: number;
+}
 
 const STORAGE_KEY = 'aitk_evaluate_page';
 const QUEUE_PREFIX = 'aitk_evaluate_queue_';
+const DRAFT_PREFIX = 'aitk_evaluate_drafts_v2';
+const SEED_PREFIX = 'aitk_evaluate_seeds_v1';
+
+const loadJsonMap = <T,>(key: string): Record<string, T> => {
+  if (typeof window === 'undefined') return {};
+  try {
+    const raw = localStorage.getItem(key);
+    const parsed = raw ? JSON.parse(raw) : {};
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {};
+  } catch {
+    return {};
+  }
+};
+
+const saveJsonMap = (key: string, value: Record<string, unknown>) => {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    // storage unavailable
+  }
+};
+
+const evaluationDraftKey = (contextId: string, imagePath: string): string => `${contextId}::${imagePath}`;
 
 const loadPersisted = (): PersistedEvaluateState => {
   if (typeof window === 'undefined') return {};
   try {
     const raw = localStorage.getItem(STORAGE_KEY);
     const parsed = raw ? (JSON.parse(raw) as PersistedEvaluateState) : {};
-    // Older builds called the combined queue/recent tab "batch".
+    // Older builds called the combined queue/recent tab "batch"; the caption
+    // tab was folded into Run.
     if ((parsed.tab as string) === 'batch') parsed.tab = 'activity';
+    if ((parsed.tab as string) === 'caption') parsed.tab = 'run';
     return parsed;
   } catch {
     return {};
@@ -98,9 +151,9 @@ const loadQueue = (jobId: string): EvalQueueItem[] => {
     if (!Array.isArray(parsed)) return [];
     // A tab closed mid-run leaves a "running" row behind. Never silently
     // duplicate it: surface it as interrupted and let the user retry.
-    return parsed.map((item: EvalQueueItem) =>
-      item.status === 'running' ? { ...item, status: 'interrupted' as const } : item,
-    );
+    return parsed
+      .filter((item: EvalQueueItem) => item.status !== 'done' && item.status !== 'cancelled')
+      .map((item: EvalQueueItem) => (item.status === 'running' ? { ...item, status: 'interrupted' as const } : item));
   } catch {
     return [];
   }
@@ -117,31 +170,25 @@ const saveQueue = (jobId: string, queue: EvalQueueItem[]) => {
 const errorText = (error: any): string =>
   error?.response?.data?.error || error?.response?.data?.message || error?.message || String(error);
 
-const sampleFromRunDetail = (
-  detail: FullEvaluationRun,
-  run?: EvaluationRunSummary,
-): EvalSampleSettings => {
+const sampleFromRunDetail = (detail: FullEvaluationRun, run?: EvaluationRunSummary): EvalSampleSettings => {
   const sample = detail.settings.sample || {};
   return {
     width: typeof sample.width === 'number' ? sample.width : run?.width || 1024,
     height: typeof sample.height === 'number' ? sample.height : run?.height || 1024,
-    num_inference_steps:
-      typeof sample.num_inference_steps === 'number'
-        ? sample.num_inference_steps
-        : run?.steps || 30,
+    num_inference_steps: typeof sample.num_inference_steps === 'number' ? sample.num_inference_steps : run?.steps || 30,
     guidance_scale: typeof sample.guidance_scale === 'number' ? sample.guidance_scale : 4,
-    seed: typeof sample.seed === 'number' ? sample.seed : run?.seed ?? -1,
-    negative_prompt:
-      typeof sample.negative_prompt === 'string' ? sample.negative_prompt : '',
+    seed: typeof sample.seed === 'number' ? sample.seed : (run?.seed ?? -1),
+    negative_prompt: typeof sample.negative_prompt === 'string' ? sample.negative_prompt : '',
   };
 };
 
-const sameSample = (a: EvalSampleSettings, b: EvalSampleSettings): boolean =>
+/** Sampling equality for form dirtiness; a random seed is a preference, not an edit. */
+const sameSampleForMode = (a: EvalSampleSettings, b: EvalSampleSettings, mode: EvalSeedMode): boolean =>
   a.width === b.width &&
   a.height === b.height &&
   a.num_inference_steps === b.num_inference_steps &&
   a.guidance_scale === b.guidance_scale &&
-  a.seed === b.seed &&
+  (mode === 'random' || a.seed === b.seed) &&
   a.negative_prompt === b.negative_prompt;
 
 const validTriggerMode = (value: unknown): TriggerMode | null =>
@@ -212,6 +259,27 @@ function EvaluatePageInner() {
   const [sizeMode, setSizeMode] = useState<SizeMode>('aspect');
   const [megapixels, setMegapixels] = useState<number>(persisted.megapixels ?? 1);
   const [triggerMode, setTriggerMode] = useState<TriggerMode>(persisted.triggerMode || 'aitk');
+  const [compareMode, setCompareMode] = useState<CompareMode>(persisted.compareMode || 'side');
+  const [seedMode, setSeedMode] = useState<EvalSeedMode>(persisted.seedMode || 'random');
+  const [stripSort, setStripSort] = useState<EvalRunStripSort>(persisted.stripSort || 'oldest');
+  const [drafts, setDrafts] = useState<Record<string, EvaluateDraft>>(() => loadJsonMap(DRAFT_PREFIX));
+  const [seedMemory, setSeedMemory] = useState<Record<string, number>>(() => loadJsonMap(SEED_PREFIX));
+  const draftsRef = useRef(drafts);
+  const seedMemoryRef = useRef(seedMemory);
+  const seedModeRef = useRef(seedMode);
+  const skipDefaultsForImageRef = useRef<string | null>(null);
+  const defaultsImageRef = useRef<string | null>(null);
+  useEffect(() => {
+    draftsRef.current = drafts;
+  }, [drafts]);
+  useEffect(() => {
+    seedMemoryRef.current = seedMemory;
+  }, [seedMemory]);
+  useEffect(() => {
+    seedModeRef.current = seedMode;
+  }, [seedMode]);
+  useEffect(() => saveJsonMap(DRAFT_PREFIX, drafts), [drafts]);
+  useEffect(() => saveJsonMap(SEED_PREFIX, seedMemory), [seedMemory]);
 
   const [runs, setRuns] = useState<EvaluationRunSummary[]>([]);
   const [runsStatus, setRunsStatus] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
@@ -226,6 +294,22 @@ function EvaluatePageInner() {
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(persisted.sidebarOpen ?? true);
   const [unreadQueue, setUnreadQueue] = useState(0);
   const [unreadRecent, setUnreadRecent] = useState(0);
+  const tabRef = useRef(tab);
+  const contextRef = useRef(context);
+  const captionRef = useRef(caption);
+  const runsRef = useRef(runs);
+  useEffect(() => {
+    tabRef.current = tab;
+  }, [tab]);
+  useEffect(() => {
+    contextRef.current = context;
+  }, [context]);
+  useEffect(() => {
+    captionRef.current = caption;
+  }, [caption]);
+  useEffect(() => {
+    runsRef.current = runs;
+  }, [runs]);
 
   const [checkedImages, setCheckedImages] = useState<Set<string>>(new Set());
   const [queue, setQueue] = useState<EvalQueueItem[]>([]);
@@ -282,12 +366,27 @@ function EvaluatePageInner() {
           tab,
           megapixels,
           triggerMode,
+          compareMode,
+          seedMode,
+          stripSort,
         } satisfies PersistedEvaluateState),
       );
     } catch {
       // storage unavailable
     }
-  }, [jobId, selectedPath, gpuId, browserOpen, sidebarOpen, tab, megapixels, triggerMode]);
+  }, [
+    jobId,
+    selectedPath,
+    gpuId,
+    browserOpen,
+    sidebarOpen,
+    tab,
+    megapixels,
+    triggerMode,
+    compareMode,
+    seedMode,
+    stripSort,
+  ]);
 
   useEffect(() => {
     if (!notice) return;
@@ -303,6 +402,92 @@ function EvaluatePageInner() {
       setStubContexts([]);
     }
   }, []);
+
+  // ---- per-image drafts ---------------------------------------------------
+  const draftKeyFor = useCallback(
+    (imagePath: string | null | undefined) => (jobId && imagePath ? evaluationDraftKey(jobId, imagePath) : ''),
+    [jobId],
+  );
+
+  const getDraft = useCallback(
+    (imagePath: string | null | undefined): EvaluateDraft | undefined => {
+      const key = draftKeyFor(imagePath);
+      return key ? draftsRef.current[key] : undefined;
+    },
+    [draftKeyFor],
+  );
+
+  const updateDraft = useCallback(
+    (imagePath: string | null | undefined, patch: Partial<EvaluateDraft>) => {
+      const key = draftKeyFor(imagePath);
+      if (!key) return;
+      setDrafts(current => {
+        const previous = current[key] || {};
+        const next: EvaluateDraft = { ...previous };
+        if ('prompt' in patch) {
+          if (!patch.prompt || promptsMatch(patch.prompt, captionRef.current)) delete next.prompt;
+          else next.prompt = patch.prompt;
+        }
+        if (patch.sample) next.sample = patch.sample;
+        if (patch.sizeMode) next.sizeMode = patch.sizeMode;
+        if (typeof patch.megapixels === 'number') next.megapixels = patch.megapixels;
+        if (patch.checkpointPath !== undefined) next.checkpointPath = patch.checkpointPath;
+        if (patch.triggerMode) next.triggerMode = patch.triggerMode;
+        const hasValues = Object.keys(next).some(entry => entry !== 'updatedAt');
+        const merged = { ...current };
+        if (hasValues) merged[key] = { ...next, updatedAt: Date.now() };
+        else delete merged[key];
+        draftsRef.current = merged;
+        return merged;
+      });
+    },
+    [draftKeyFor],
+  );
+
+  const clearDraft = useCallback(
+    (imagePath: string | null | undefined) => {
+      const key = draftKeyFor(imagePath);
+      if (!key) return;
+      setDrafts(current => {
+        if (!(key in current)) return current;
+        const next = { ...current };
+        delete next[key];
+        draftsRef.current = next;
+        return next;
+      });
+    },
+    [draftKeyFor],
+  );
+
+  const rememberSeed = useCallback(
+    (imagePath: string | null | undefined, seed: number | null | undefined) => {
+      const key = draftKeyFor(imagePath);
+      if (!key || typeof seed !== 'number' || !Number.isFinite(seed) || seed < 0) return;
+      setSeedMemory(current => {
+        if (current[key] === seed) return current;
+        const next = { ...current, [key]: seed };
+        seedMemoryRef.current = next;
+        return next;
+      });
+    },
+    [draftKeyFor],
+  );
+
+  const latestRunSeed = useCallback((imagePath: string): number | null => {
+    const latest = [...runsRef.current]
+      .filter(run => run.source_image_path === imagePath && typeof run.seed === 'number' && run.seed >= 0)
+      .sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id))[0];
+    return latest?.seed ?? null;
+  }, []);
+
+  const fixedSeedForImage = useCallback(
+    (imagePath: string): number => {
+      const key = draftKeyFor(imagePath);
+      const remembered = key ? seedMemoryRef.current[key] : undefined;
+      return remembered ?? latestRunSeed(imagePath) ?? 0;
+    },
+    [draftKeyFor, latestRunSeed],
+  );
 
   // ---- jobs + context -----------------------------------------------------
   useEffect(() => {
@@ -342,7 +527,9 @@ function EvaluatePageInner() {
         const next = response.data as EvaluationContext;
         setContext(next);
         setContextStatus('success');
-        const datasets = next.datasets.filter(dataset => !dataset.outside_root && dataset.exists).map(dataset => dataset.name);
+        const datasets = next.datasets
+          .filter(dataset => !dataset.outside_root && dataset.exists)
+          .map(dataset => dataset.name);
         setSelectedDatasets(datasets);
         setCheckpointPath(next.checkpoints[0]?.path || '');
         setSample(defaultSampleFrom(next));
@@ -353,6 +540,7 @@ function EvaluatePageInner() {
         setSelectedRunDetail(null);
         setLoadedRun(null);
         pendingHydrationRef.current = null;
+        defaultsImageRef.current = null;
         setRuns([]);
         setCheckedImages(new Set());
         setNotice(
@@ -403,36 +591,42 @@ function EvaluatePageInner() {
     let cancelled = false;
     const refresh = forceRefreshRef.current;
     forceRefreshRef.current = false;
-    const timer = setTimeout(() => {
-      setImagesStatus('loading');
-      apiClient
-        .post('/api/evaluate/images', {
-          jobId,
-          datasets: selectedDatasets,
-          query,
-          scope,
-          refresh,
-        })
-        .then(response => {
-          if (cancelled) return;
-          const triggers = new Map(
-            (context?.datasets || []).map(dataset => [dataset.name, dataset.trigger_word || context?.triggerWord || null]),
-          );
-          const next: EvaluationImage[] = (response.data.images || []).map((image: EvaluationImage) => ({
-            ...image,
-            trigger_word: triggers.get(image.dataset) ?? context?.triggerWord ?? null,
-          }));
-          setImages(next);
-          setImagesStatus('success');
-          visibleSelection(next);
-        })
-        .catch(err => {
-          if (cancelled) return;
-          setImages([]);
-          setImagesStatus('error');
-          setError(errorText(err));
-        });
-    }, query ? 250 : 0);
+    const timer = setTimeout(
+      () => {
+        setImagesStatus('loading');
+        apiClient
+          .post('/api/evaluate/images', {
+            jobId,
+            datasets: selectedDatasets,
+            query,
+            scope,
+            refresh,
+          })
+          .then(response => {
+            if (cancelled) return;
+            const triggers = new Map(
+              (context?.datasets || []).map(dataset => [
+                dataset.name,
+                dataset.trigger_word || context?.triggerWord || null,
+              ]),
+            );
+            const next: EvaluationImage[] = (response.data.images || []).map((image: EvaluationImage) => ({
+              ...image,
+              trigger_word: triggers.get(image.dataset) ?? context?.triggerWord ?? null,
+            }));
+            setImages(next);
+            setImagesStatus('success');
+            visibleSelection(next);
+          })
+          .catch(err => {
+            if (cancelled) return;
+            setImages([]);
+            setImagesStatus('error');
+            setError(errorText(err));
+          });
+      },
+      query ? 250 : 0,
+    );
     return () => {
       cancelled = true;
       clearTimeout(timer);
@@ -448,6 +642,56 @@ function EvaluatePageInner() {
   const targetWidth = selectedImage?.width ?? null;
   const targetHeight = selectedImage?.height ?? null;
 
+  // Restore a saved draft when you return to an image; otherwise reset the
+  // form to fresh defaults so stale settings from the previous image cannot
+  // masquerade as unsaved edits.
+  useEffect(() => {
+    if (!selectedPath) {
+      defaultsImageRef.current = null;
+      return;
+    }
+    if (defaultsImageRef.current === selectedPath) return;
+    defaultsImageRef.current = selectedPath;
+
+    if (skipDefaultsForImageRef.current === selectedPath) {
+      skipDefaultsForImageRef.current = null;
+      return;
+    }
+
+    const draft = getDraft(selectedPath);
+    const base = defaultSampleFrom(contextRef.current);
+    if (draft) {
+      const draftSeed = draft.sample?.seed;
+      const seed =
+        seedModeRef.current === 'random'
+          ? -1
+          : typeof draftSeed === 'number' && draftSeed >= 0
+            ? draftSeed
+            : fixedSeedForImage(selectedPath);
+      if (seedModeRef.current === 'random' && typeof draftSeed === 'number' && draftSeed >= 0) {
+        rememberSeed(selectedPath, draftSeed);
+      }
+      setSample({ ...base, ...(draft.sample || {}), seed });
+      if (draft.prompt !== undefined) setPrompt(draft.prompt);
+      if (draft.sizeMode) setSizeMode(draft.sizeMode);
+      if (typeof draft.megapixels === 'number') setMegapixels(draft.megapixels);
+      if (draft.checkpointPath !== undefined) setCheckpointPath(draft.checkpointPath);
+      if (draft.triggerMode) setTriggerMode(draft.triggerMode);
+      return;
+    }
+
+    const seed = seedModeRef.current === 'fixed' ? fixedSeedForImage(selectedPath) : -1;
+    setSample({ ...base, seed });
+    setPrompt('');
+    setSizeMode('aspect');
+    setMegapixels(persisted.megapixels ?? 1);
+    setCheckpointPath(contextRef.current?.checkpoints[0]?.path || '');
+    setTriggerMode(persisted.triggerMode || 'aitk');
+    // Deliberately keyed to the image: restore/reset once per image, not on
+    // every context or draft update.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedPath, jobId]);
+
   useEffect(() => {
     if (!selectedImage) {
       setCaption('');
@@ -461,6 +705,7 @@ function EvaluatePageInner() {
     const controller = new AbortController();
     const imageChanged = lastCaptionImageRef.current !== selectedImage.path;
     const previousCaption = lastCaptionRef.current;
+    const draftPrompt = imageChanged ? getDraft(selectedImage.path)?.prompt : undefined;
     // A run selected from another image hydrates the prompt before/while this
     // fetch is in flight. Never let the caption seed overwrite it.
     if (pendingHydrationRef.current && pendingHydrationRef.current.imagePath !== selectedImage.path) {
@@ -489,10 +734,10 @@ function EvaluatePageInner() {
         if (!applyPendingHydration(text)) {
           setCaption(text);
           setSourcePrompt(text);
-          // A new image always seeds the prompt. A caption reload/edit only
-          // updates the prompt when it still matched the old caption, so a
-          // deliberately modified prompt is not clobbered by saving a caption.
-          if (imageChanged || promptsMatch(promptRef.current, previousCaption)) setPrompt(text);
+          // A saved draft prompt wins over the caption. On a caption reload,
+          // only replace a prompt that still matched the old caption.
+          if (imageChanged) setPrompt(draftPrompt !== undefined ? draftPrompt : text);
+          else if (promptsMatch(promptRef.current, previousCaption)) setPrompt(text);
         }
         lastCaptionImageRef.current = selectedImage.path;
         lastCaptionRef.current = text;
@@ -502,7 +747,7 @@ function EvaluatePageInner() {
         if (!applyPendingHydration('')) {
           setCaption('');
           setSourcePrompt('');
-          if (imageChanged) setPrompt('');
+          if (imageChanged) setPrompt(draftPrompt !== undefined ? draftPrompt : '');
         }
         lastCaptionImageRef.current = selectedImage.path;
         lastCaptionRef.current = '';
@@ -552,6 +797,62 @@ function EvaluatePageInner() {
   // The prompt is what the engine sees, so prefer its boxes; fall back to the
   // dataset caption for plain-text prompts that never carried any.
   const targetBoxes = promptBoxes ?? captionBoxes;
+
+  // ---- form handlers ------------------------------------------------------
+  // Every user edit writes a per-image draft. Navigation and run loading never
+  // write one, so a confirmation only appears when there is something to lose.
+  const handlePromptChange = (value: string) => {
+    setPrompt(value);
+    updateDraft(selectedPath, { prompt: value });
+  };
+
+  const handleResetPrompt = () => {
+    setPrompt(caption);
+    updateDraft(selectedPath, { prompt: caption });
+  };
+
+  const handleSampleChange = (patch: Partial<EvalSampleSettings>) => {
+    const next = { ...sample, ...patch };
+    setSample(next);
+    updateDraft(selectedPath, { sample: next });
+  };
+
+  const handleSizeModeChange = (mode: SizeMode) => {
+    if (mode === sizeMode) return;
+    setSizeMode(mode);
+    updateDraft(selectedPath, { sizeMode: mode });
+  };
+
+  const handleMegapixelsChange = (value: number) => {
+    const next = Math.max(0.1, Math.min(16, value || 1));
+    setMegapixels(next);
+    updateDraft(selectedPath, { megapixels: next });
+  };
+
+  const handleCheckpointChange = (path: string) => {
+    setCheckpointPath(path);
+    updateDraft(selectedPath, { checkpointPath: path });
+  };
+
+  const handleTriggerModeChange = (mode: TriggerMode) => {
+    setTriggerMode(mode);
+    updateDraft(selectedPath, { triggerMode: mode });
+  };
+
+  const handleSeedModeChange = (mode: EvalSeedMode) => {
+    if (mode === seedMode) return;
+    if (mode === 'random') {
+      if (seedMode === 'fixed' && sample.seed >= 0) rememberSeed(selectedPath, sample.seed);
+      setSample(current => ({ ...current, seed: -1 }));
+    } else {
+      const seed =
+        seedMode === 'fixed' && sample.seed >= 0 ? sample.seed : selectedPath ? fixedSeedForImage(selectedPath) : 0;
+      setSample(current => ({ ...current, seed }));
+    }
+    setSeedMode(mode);
+  };
+
+  const handleCompareModeChange = (mode: CompareMode) => setCompareMode(mode);
 
   // ---- runs ---------------------------------------------------------------
   useEffect(() => {
@@ -615,9 +916,27 @@ function EvaluatePageInner() {
   );
 
   const recentRuns = useMemo(
-    () => [...runs].sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id)).slice(0, 20),
+    () => [...runs].sort((a, b) => b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id)).slice(0, 100),
     [runs],
   );
+
+  const stripRuns = useMemo(() => sortEvaluationRuns(imageRuns, stripSort), [imageRuns, stripSort]);
+
+  const reviewRuns = useMemo(
+    () =>
+      runs
+        .filter(run => run.starred || run.rating != null)
+        .sort(
+          (a, b) =>
+            (b.rating ?? 0) - (a.rating ?? 0) || b.created_at.localeCompare(a.created_at) || b.id.localeCompare(a.id),
+        ),
+    [runs],
+  );
+
+  const currentDraftKey = selectedPath && jobId ? evaluationDraftKey(jobId, selectedPath) : '';
+  const rememberedSeed = currentDraftKey ? seedMemory[currentDraftKey] : undefined;
+  const knownSeed =
+    rememberedSeed ?? imageRuns.find(run => typeof run.seed === 'number' && run.seed >= 0)?.seed ?? null;
 
   useEffect(() => {
     if (!selectedPath) {
@@ -654,8 +973,7 @@ function EvaluatePageInner() {
   }, [jobId, selectedRunId]);
 
   const loadedRunForImage = useMemo(
-    () =>
-      loadedRun && loadedRun.settings.source?.image_path === selectedPath ? loadedRun : null,
+    () => (loadedRun && loadedRun.settings.source?.image_path === selectedPath ? loadedRun : null),
     [loadedRun, selectedPath],
   );
 
@@ -670,25 +988,12 @@ function EvaluatePageInner() {
   const loadedRunSettingsMatch = useMemo(() => {
     if (!loadedRunForImage) return true;
     const baseline = sampleFromRunDetail(loadedRunForImage);
-    if (!sameSample(baseline, sample)) return false;
+    if (!sameSampleForMode(baseline, sample, seedMode)) return false;
     if ((loadedRunForImage.settings.checkpoint?.path || '') !== checkpointPath) return false;
     const runTrigger = validTriggerMode(loadedRunForImage.settings.prompt?.trigger_mode);
     if (runTrigger && runTrigger !== triggerMode) return false;
     return true;
-  }, [loadedRunForImage, sample, checkpointPath, triggerMode]);
-
-  const baselineSample = useMemo(() => defaultSampleFrom(context), [context]);
-  const baselineCheckpoint = context?.checkpoints[0]?.path || '';
-  const settingsDirtyWithoutLoadedRun =
-    sizeMode !== 'aspect' ||
-    sample.num_inference_steps !== baselineSample.num_inference_steps ||
-    sample.guidance_scale !== baselineSample.guidance_scale ||
-    sample.seed !== baselineSample.seed ||
-    sample.negative_prompt !== baselineSample.negative_prompt ||
-    checkpointPath !== baselineCheckpoint;
-  const hasUnsavedFormEdits = loadedRunForImage
-    ? editedSinceRun || !loadedRunSettingsMatch
-    : promptDiffersFromCaption || settingsDirtyWithoutLoadedRun;
+  }, [loadedRunForImage, sample, checkpointPath, triggerMode, seedMode]);
 
   // ---- engine -------------------------------------------------------------
   usePollLoop(
@@ -875,7 +1180,12 @@ function EvaluatePageInner() {
         label: 'Base model',
         filename: '',
       },
-      sample: { ...sample, width: generatedSize.width, height: generatedSize.height },
+      sample: {
+        ...sample,
+        width: generatedSize.width,
+        height: generatedSize.height,
+        seed: effectiveSeed(sample.seed, seedMode),
+      },
       targetWidth: selectedImage.width,
       targetHeight: selectedImage.height,
       parentRunId: null,
@@ -922,6 +1232,14 @@ function EvaluatePageInner() {
     });
   };
 
+  const removeQueueItem = (id: string) => {
+    setQueue(current => {
+      const next = current.filter(item => item.id !== id);
+      queueRef.current = next;
+      return next;
+    });
+  };
+
   const enqueueItems = (items: EvalQueueItem[], autoStart: boolean) => {
     if (items.length === 0) return;
     const next = [...queueRef.current, ...items];
@@ -929,7 +1247,7 @@ function EvaluatePageInner() {
     setQueue(next);
     setSidebarOpen(true);
     if (!autoStart) setTab('activity');
-    if (tab !== 'activity') setUnreadQueue(value => value + items.length);
+    if (tabRef.current !== 'activity') setUnreadQueue(value => value + items.length);
     setNotice(
       `${items.length} run${items.length === 1 ? '' : 's'} added to the queue.${
         autoStart && !ready ? ' Start the engine to run it.' : ''
@@ -960,8 +1278,7 @@ function EvaluatePageInner() {
     try {
       while (!batchPauseRef.current) {
         const item = queueRef.current.find(
-          entry =>
-            (entry.status === 'pending' || entry.status === 'interrupted') && !attempted.has(entry.id),
+          entry => (entry.status === 'pending' || entry.status === 'interrupted') && !attempted.has(entry.id),
         );
         if (!item || !executeRunRef.current) break;
         attempted.add(item.id);
@@ -995,17 +1312,13 @@ function EvaluatePageInner() {
               setQueueItem(item.id, { progress: nextProgress });
             },
           });
-          setQueueItem(item.id, {
-            status: 'done',
-            runId: saved.id,
-            seconds: saved.seconds,
-            progress: null,
-          });
-          if (tab !== 'activity') setUnreadRecent(value => value + 1);
+          removeQueueItem(item.id);
+          if (typeof saved.seed === 'number' && saved.seed >= 0) rememberSeed(item.imagePath, saved.seed);
+          if (tabRef.current !== 'recent') setUnreadRecent(value => value + 1);
         } catch (err: any) {
           const message = errorText(err);
           if (message === 'Cancelled') {
-            setQueueItem(item.id, { status: 'cancelled', error: 'cancelled' });
+            removeQueueItem(item.id);
             break;
           }
           setQueueItem(item.id, { status: 'error', error: message });
@@ -1062,7 +1375,12 @@ function EvaluatePageInner() {
     setBatchImages([selectedImage]);
     setBatchTitle('Queue this image');
     setBatchPrompt(prompt);
-    setBatchSample({ ...sample, width: generatedSize.width, height: generatedSize.height });
+    setBatchSample({
+      ...sample,
+      width: generatedSize.width,
+      height: generatedSize.height,
+      seed: effectiveSeed(sample.seed, seedMode),
+    });
     setBatchInitialCheckpoints([checkpointPath]);
     setBatchParentRunId(null);
     setBatchPromptMode('current');
@@ -1076,7 +1394,7 @@ function EvaluatePageInner() {
     setBatchImages(chosen);
     setBatchTitle(`Queue ${chosen.length} image${chosen.length === 1 ? '' : 's'}`);
     setBatchPrompt(prompt);
-    setBatchSample(sample);
+    setBatchSample({ ...sample, seed: effectiveSeed(sample.seed, seedMode) });
     setBatchInitialCheckpoints([checkpointPath]);
     setBatchParentRunId(null);
     setBatchPromptMode(chosen.length > 1 ? 'caption' : 'current');
@@ -1121,9 +1439,8 @@ function EvaluatePageInner() {
       height: typeof runSample.height === 'number' ? runSample.height : run.height || 1024,
       num_inference_steps:
         typeof runSample.num_inference_steps === 'number' ? runSample.num_inference_steps : run.steps || 30,
-      guidance_scale:
-        typeof runSample.guidance_scale === 'number' ? runSample.guidance_scale : 4,
-      seed: typeof runSample.seed === 'number' ? runSample.seed : run.seed ?? -1,
+      guidance_scale: typeof runSample.guidance_scale === 'number' ? runSample.guidance_scale : 4,
+      seed: typeof runSample.seed === 'number' ? runSample.seed : (run.seed ?? -1),
       negative_prompt: typeof runSample.negative_prompt === 'string' ? runSample.negative_prompt : '',
     });
     setBatchInitialCheckpoints(
@@ -1159,7 +1476,10 @@ function EvaluatePageInner() {
         sourcePrompt: runSourcePrompt,
       };
     }
-    if (imagePath && imagePath !== selectedPath) setSelectedPath(imagePath);
+    if (imagePath && imagePath !== selectedPath) {
+      skipDefaultsForImageRef.current = imagePath;
+      setSelectedPath(imagePath);
+    }
 
     setPrompt(runPrompt);
     setSourcePrompt(runSourcePrompt);
@@ -1171,8 +1491,24 @@ function EvaluatePageInner() {
     setCheckpointPath(runCheckpoint);
     const runTrigger = validTriggerMode(detail.settings.prompt?.trigger_mode);
     if (runTrigger) setTriggerMode(runTrigger);
-    setSizeMode('custom');
-    setSample(sampleFromRunDetail(detail, run));
+
+    const runSample = sampleFromRunDetail(detail, run);
+    const targetW = detail.settings.source?.width ?? (selectedImage?.path === imagePath ? selectedImage.width : null);
+    const targetH = detail.settings.source?.height ?? (selectedImage?.path === imagePath ? selectedImage.height : null);
+    const inferred = inferSizeMode(targetW, targetH, runSample.width, runSample.height, {
+      multiple: context?.sizeMultiple || 16,
+      preferredMegapixels: megapixels,
+    });
+    setSizeMode(inferred.mode);
+    if (inferred.megapixels != null) setMegapixels(inferred.megapixels);
+    setSample({
+      ...runSample,
+      seed: seedModeRef.current === 'random' ? -1 : runSample.seed,
+    });
+    if (imagePath) {
+      rememberSeed(imagePath, runSample.seed);
+      clearDraft(imagePath);
+    }
     setLoadedRun(detail);
     setSelectedRunId(run.id);
     if (switchTab) setTab('run');
@@ -1180,7 +1516,11 @@ function EvaluatePageInner() {
 
   const selectRun = async (
     run: EvaluationRunSummary,
-    { switchTab = false, switchToImage = false, skipConfirm = false }: {
+    {
+      switchTab = false,
+      switchToImage = false,
+      skipConfirm = false,
+    }: {
       switchTab?: boolean;
       switchToImage?: boolean;
       skipConfirm?: boolean;
@@ -1196,22 +1536,22 @@ function EvaluatePageInner() {
       setQuery('');
       if (context) {
         setSelectedDatasets(
-          context.datasets
-            .filter(dataset => !dataset.outside_root && dataset.exists)
-            .map(dataset => dataset.name),
+          context.datasets.filter(dataset => !dataset.outside_root && dataset.exists).map(dataset => dataset.name),
         );
       }
     }
     const alreadyLoaded = selectedRunId === run.id && loadedRunForImage?.settings.run_id === run.id;
+    const targetDraft = targetImage ? getDraft(targetImage) : undefined;
     const apply = () => applyRunDetail(detail, run, { switchTab });
-    if (skipConfirm || alreadyLoaded || !hasUnsavedFormEdits) {
+    if (skipConfirm || alreadyLoaded || !targetDraft) {
       apply();
       return;
     }
     openConfirm({
-      title: 'Replace current prompt and settings?',
-      message:
-        'The editor has changes that are not from this run. Loading the run replaces the prompt and sampling settings with the ones used to generate it.',
+      title: 'Replace the saved draft for this image?',
+      message: `Loading this run replaces the prompt and settings you edited for ${
+        targetImage ? getFilename(targetImage) : 'this image'
+      }. The run itself is not changed.`,
       type: 'warning',
       confirmText: 'Load run',
       onConfirm: apply,
@@ -1237,7 +1577,9 @@ function EvaluatePageInner() {
     });
     setRunsRefresh(value => value + 1);
     apiClient.get('/api/datasets/list').then(res => setDatasetNames(Array.isArray(res.data) ? res.data : []));
-    setNotice(`Copied ${response.data.count} image${response.data.count === 1 ? '' : 's'} to ${response.data.dataset}.`);
+    setNotice(
+      `Copied ${response.data.count} image${response.data.count === 1 ? '' : 's'} to ${response.data.dataset}.`,
+    );
   };
 
   const deleteRun = (run: EvaluationRunSummary) => {
@@ -1264,7 +1606,71 @@ function EvaluatePageInner() {
   const handlePromptDraftSaved = (imgPath: string, nextPrompt: string) => {
     if (imgPath !== selectedImage?.path) return;
     setPrompt(nextPrompt);
+    updateDraft(imgPath, { prompt: nextPrompt });
   };
+
+  // ---- review -------------------------------------------------------------
+  const updateRunReview = async (run: EvaluationRunSummary, patch: { starred?: boolean; rating?: number | null }) => {
+    setRuns(current => current.map(entry => (entry.id === run.id ? { ...entry, ...patch } : entry)));
+    try {
+      const response = await apiClient.patch('/api/evaluate/runs', {
+        jobId,
+        runId: run.id,
+        ...patch,
+      });
+      const updated = response.data?.run as EvaluationRunSummary | undefined;
+      if (updated) {
+        setRuns(current => current.map(entry => (entry.id === run.id ? { ...entry, ...updated } : entry)));
+      }
+    } catch (err: any) {
+      setError(errorText(err));
+      setRunsRefresh(value => value + 1);
+    }
+  };
+
+  // ---- keyboard navigation ------------------------------------------------
+  useEffect(() => {
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+      const target = event.target as HTMLElement | null;
+      const tag = target?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
+      if (batchOpen || contextDialogOpen || promoteRuns || promptEditorPath) return;
+
+      const inRunList = tab === 'recent' || tab === 'review';
+      const list: EvaluationRunSummary[] = inRunList ? (tab === 'review' ? reviewRuns : recentRuns) : stripRuns;
+      if (list.length === 0) return;
+      const currentIndex = list.findIndex(run => run.id === selectedRunId);
+      const delta = event.key === 'ArrowRight' ? 1 : -1;
+      const nextIndex =
+        currentIndex < 0
+          ? delta > 0
+            ? 0
+            : list.length - 1
+          : Math.max(0, Math.min(list.length - 1, currentIndex + delta));
+      if (nextIndex === currentIndex) return;
+      event.preventDefault();
+      const next = list[nextIndex];
+      if (inRunList) void selectRun(next, { switchToImage: true });
+      else void selectRun(next);
+    };
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+    // selectRun is intentionally read from the current render via the deps
+    // below; the list and tab are what determine what a key press means.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    tab,
+    recentRuns,
+    reviewRuns,
+    stripRuns,
+    selectedRunId,
+    batchOpen,
+    contextDialogOpen,
+    promoteRuns,
+    promptEditorPath,
+  ]);
 
   // ---- URL ---------------------------------------------------------------
   useEffect(() => {
@@ -1276,10 +1682,27 @@ function EvaluatePageInner() {
     window.history.replaceState(null, '', `${url.pathname}${url.search}`);
   }, [jobId, selectedPath]);
 
-  const targetUrl = selectedImage
-    ? `/api/img/${encodeFilePathForUrl(selectedImage.path)}`
-    : '';
+  const targetUrl = selectedImage ? `/api/img/${encodeFilePathForUrl(selectedImage.path)}` : '';
   const resultUrl = selectedRun ? `/api/img/${encodeFilePathForUrl(selectedRun.result_path)}` : null;
+  const targetDownloadName = selectedImage
+    ? evaluationTargetFilename({
+        dataset: selectedImage.dataset,
+        filename: selectedImage.filename,
+        width: selectedImage.width,
+        height: selectedImage.height,
+      })
+    : undefined;
+  const resultDownloadName = selectedRun
+    ? evaluationResultFilename({
+        jobName: context?.job?.name || context?.ref.name,
+        checkpointLabel: selectedRun.checkpoint_label,
+        checkpointStep: selectedRun.checkpoint_step,
+        sourceFilename: selectedImage?.filename || getFilename(selectedRun.source_image_path),
+        seed: selectedRun.seed,
+        runId: selectedRun.id,
+        resultPath: selectedRun.result_path,
+      })
+    : undefined;
   const comparePrompt =
     selectedRunDetail && selectedRun && selectedRunDetail.settings.run_id === selectedRun.id
       ? selectedRunDetail.prompt
@@ -1295,18 +1718,17 @@ function EvaluatePageInner() {
     { value: 'history', label: 'History', count: imageRuns.length },
     {
       value: 'activity',
-      label: 'Activity',
+      label: 'Queue',
       count: queue.filter(item => ['pending', 'running', 'interrupted'].includes(item.status)).length,
-      dot: batchRunning || unreadQueue > 0 || unreadRecent > 0,
+      dot: batchRunning || unreadQueue > 0,
     },
-    { value: 'caption', label: 'Caption' },
+    { value: 'recent', label: 'Recent', count: recentRuns.length, dot: unreadRecent > 0 },
+    { value: 'review', label: 'Review', count: reviewRuns.length },
   ];
 
   useEffect(() => {
-    if (tab === 'activity') {
-      setUnreadQueue(0);
-      setUnreadRecent(0);
-    }
+    if (tab === 'activity') setUnreadQueue(0);
+    if (tab === 'recent' || tab === 'review') setUnreadRecent(0);
   }, [tab]);
 
   return (
@@ -1333,7 +1755,7 @@ function EvaluatePageInner() {
               </optgroup>
             )}
             {stubContexts.length > 0 && (
-              <optgroup label="Dataset / base model">
+              <optgroup label="Dataset contexts">
                 {stubContexts.map(context => (
                   <option key={context.id} value={context.id}>
                     {context.name}
@@ -1353,8 +1775,9 @@ function EvaluatePageInner() {
           </button>
           {context && (
             <span className="hidden xl:inline text-[11px] text-gray-500">
-              {context.datasets.length} dataset{context.datasets.length === 1 ? '' : 's'} ·{' '}
-              {context.checkpoints.length} checkpoint{context.checkpoints.length === 1 ? '' : 's'}
+              {context.datasets.length} dataset{context.datasets.length === 1 ? '' : 's'} · {context.checkpoints.length}{' '}
+              checkpoint{context.checkpoints.length === 1 ? '' : 's'}
+              {context.linkedJob ? ` · LoRA from ${context.linkedJob.name}` : ''}
             </span>
           )}
           {context?.kind === 'job' && (
@@ -1458,6 +1881,7 @@ function EvaluatePageInner() {
                 current.includes(name) ? current.filter(item => item !== name) : [...current, name],
               )
             }
+            onSelectDatasets={names => setSelectedDatasets(names)}
             query={query}
             onQueryChange={setQuery}
             scope={scope}
@@ -1536,6 +1960,7 @@ function EvaluatePageInner() {
                   width: selectedImage.width,
                   height: selectedImage.height,
                   filename: selectedImage.filename,
+                  downloadName: targetDownloadName,
                 }}
                 result={
                   selectedRun
@@ -1547,6 +1972,7 @@ function EvaluatePageInner() {
                         width: selectedRun.width,
                         height: selectedRun.height,
                         filename: getFilename(selectedRun.result_path),
+                        downloadName: resultDownloadName,
                       }
                     : null
                 }
@@ -1554,41 +1980,83 @@ function EvaluatePageInner() {
                 prompt={comparePrompt}
                 sourcePrompt={compareSourcePrompt}
                 promptModified={compareModified}
+                mode={compareMode}
+                onModeChange={handleCompareModeChange}
               />
 
-              <div className="h-20 shrink-0 mx-2 mb-2 flex items-center gap-2 overflow-x-auto">
-                {imageRuns.length === 0 ? (
-                  <span className="text-[11px] text-gray-600 px-1">No runs for this image yet.</span>
-                ) : (
-                  imageRuns.map(run => {
-                    const selected = selectedRunId === run.id;
-                    return (
-                      <button
-                        key={run.id}
-                        type="button"
-                        onClick={() => void selectRun(run)}
-                        title={`${run.checkpoint_label} · ${run.prompt_preview}${
-                          run.seconds != null ? ` · ${run.seconds.toFixed(1)}s` : ''
-                        }`}
-                        className={`relative h-16 w-16 shrink-0 rounded-md overflow-hidden border-2 ${
-                          selected ? 'border-blue-500' : 'border-transparent hover:border-gray-600'
-                        } bg-gray-900`}
-                      >
-                        {/* eslint-disable-next-line @next/next/no-img-element */}
-                        <img
-                          src={`/api/img/${encodeFilePathForUrl(run.result_path)}`}
-                          alt={run.prompt_preview}
-                          loading="lazy"
-                          className="w-full h-full object-cover"
-                        />
-                        <span className="absolute bottom-0 left-0 right-0 bg-gray-950/80 px-0.5 text-[8px] text-gray-300 truncate">
-                          {run.checkpoint_step != null ? `s${run.checkpoint_step}` : 'base'}
-                          {run.prompt_modified ? ' · mod' : ''}
-                        </span>
-                      </button>
-                    );
-                  })
-                )}
+              <div className="shrink-0 mx-2 mb-2">
+                <div className="flex items-center gap-2 h-5 text-[10px] text-gray-500">
+                  <span className="text-gray-400">Runs</span>
+                  <span>{imageRuns.length}</span>
+                  {selectedRun ? (
+                    <RunReviewControls
+                      compact
+                      starred={selectedRun.starred}
+                      rating={selectedRun.rating}
+                      onToggleStar={() => void updateRunReview(selectedRun, { starred: !selectedRun.starred })}
+                      onRate={rating =>
+                        void updateRunReview(selectedRun, {
+                          rating: selectedRun.rating === rating ? null : rating,
+                        })
+                      }
+                    />
+                  ) : (
+                    <span>no result selected</span>
+                  )}
+                  <div className="flex-1" />
+                  <select
+                    value={stripSort}
+                    onChange={event => setStripSort(event.target.value as EvalRunStripSort)}
+                    className="bg-gray-900 border border-gray-700 rounded text-[10px] text-gray-300 px-1 py-0.5"
+                    title="Run strip order. Oldest first follows the order the results were generated."
+                  >
+                    <option value="oldest">Oldest first</option>
+                    <option value="newest">Newest first</option>
+                    <option value="step">Checkpoint step</option>
+                    <option value="seed">Seed</option>
+                  </select>
+                </div>
+                <div className="mt-0.5 h-16 flex items-center gap-2 overflow-x-auto">
+                  {imageRuns.length === 0 ? (
+                    <span className="text-[11px] text-gray-600 px-1">No runs for this image yet.</span>
+                  ) : (
+                    stripRuns.map(run => {
+                      const selected = selectedRunId === run.id;
+                      return (
+                        <button
+                          key={run.id}
+                          type="button"
+                          onClick={() => void selectRun(run)}
+                          title={`${run.checkpoint_label}\nCreated ${new Date(run.created_at).toLocaleString()}\n${
+                            run.width && run.height ? `${run.width}×${run.height} · ` : ''
+                          }seed ${run.seed ?? '?'}${
+                            run.seconds != null ? ` · ${run.seconds.toFixed(1)}s` : ''
+                          }\n${run.prompt_preview}`}
+                          className={`relative h-16 w-16 shrink-0 rounded-md overflow-hidden border-2 ${
+                            selected ? 'border-blue-500' : 'border-transparent hover:border-gray-600'
+                          } bg-gray-900`}
+                        >
+                          {/* eslint-disable-next-line @next/next/no-img-element */}
+                          <img
+                            src={`/api/img/${encodeFilePathForUrl(run.result_path)}`}
+                            alt={run.prompt_preview}
+                            loading="lazy"
+                            className="w-full h-full object-cover"
+                          />
+                          {(run.starred || run.rating != null) && (
+                            <span className="absolute top-0.5 right-0.5 rounded bg-amber-950/90 px-0.5 text-[8px] text-amber-200">
+                              ★
+                            </span>
+                          )}
+                          <span className="absolute bottom-0 left-0 right-0 bg-gray-950/80 px-0.5 text-[8px] text-gray-300 truncate">
+                            {run.checkpoint_step != null ? `s${run.checkpoint_step}` : 'base'}
+                            {run.prompt_modified ? ' · mod' : ''}
+                          </span>
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
               </div>
             </>
           )}
@@ -1621,27 +2089,30 @@ function EvaluatePageInner() {
                 <RunControls
                   checkpoints={context?.checkpoints || []}
                   checkpointPath={checkpointPath}
-                  onCheckpointChange={setCheckpointPath}
+                  onCheckpointChange={handleCheckpointChange}
                   prompt={prompt}
-                  onPromptChange={setPrompt}
+                  onPromptChange={handlePromptChange}
                   promptModified={promptModified}
                   editedSinceRun={editedSinceRun}
                   loadedRunLabel={loadedRunLabel}
                   settingsDirtySinceRun={!!loadedRunForImage && !loadedRunSettingsMatch}
-                  onResetPrompt={() => setPrompt(caption)}
+                  onResetPrompt={handleResetPrompt}
                   targetWidth={targetWidth}
                   targetHeight={targetHeight}
                   sample={sample}
-                  onSampleChange={patch => setSample(current => ({ ...current, ...patch }))}
+                  onSampleChange={handleSampleChange}
                   sizeMode={sizeMode}
-                  onSizeModeChange={setSizeMode}
+                  onSizeModeChange={handleSizeModeChange}
                   megapixels={megapixels}
-                  onMegapixelsChange={setMegapixels}
+                  onMegapixelsChange={handleMegapixelsChange}
                   sizeMultiple={sizeMultiple}
                   generatedSize={generatedSize}
+                  seedMode={seedMode}
+                  onSeedModeChange={handleSeedModeChange}
+                  knownSeed={knownSeed}
                   triggerWord={currentTriggerWord}
                   triggerMode={triggerMode}
-                  onTriggerModeChange={setTriggerMode}
+                  onTriggerModeChange={handleTriggerModeChange}
                   onGenerate={generateCurrent}
                   onCancel={() => {
                     cancelCurrent();
@@ -1659,6 +2130,50 @@ function EvaluatePageInner() {
                 />
               )}
 
+              {tab === 'run' && (
+                <details className="mt-2 rounded border border-gray-800 bg-gray-900/40 p-2">
+                  <summary className="cursor-pointer text-[11px] font-semibold uppercase tracking-wide text-gray-400">
+                    Dataset caption (read-only)
+                  </summary>
+                  <textarea
+                    readOnly
+                    value={caption}
+                    rows={6}
+                    spellCheck={false}
+                    placeholder="No caption for this image."
+                    className="mt-2 w-full rounded border border-gray-800 bg-gray-950 p-2 font-mono text-[10px] text-gray-300 resize-y"
+                  />
+                  <div className="mt-1.5 flex flex-wrap gap-1.5">
+                    <button
+                      type="button"
+                      onClick={handleResetPrompt}
+                      disabled={!caption}
+                      className="px-2 py-1 rounded bg-gray-800 hover:bg-gray-700 text-[10px] text-gray-200 disabled:opacity-40 flex items-center gap-1"
+                    >
+                      <Clipboard className="w-3 h-3" /> Use caption as prompt
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => selectedImage && setPromptEditorPath(selectedImage.path)}
+                      disabled={!selectedImage}
+                      className="px-2 py-1 rounded bg-gray-800 hover:bg-gray-700 text-[10px] text-gray-200 disabled:opacity-40 flex items-center gap-1"
+                    >
+                      <Pencil className="w-3 h-3" /> Edit prompt &amp; boxes
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCaptionRefresh(value => value + 1)}
+                      className="px-2 py-1 rounded bg-gray-800 hover:bg-gray-700 text-[10px] text-gray-200 flex items-center gap-1"
+                    >
+                      <RefreshCw className="w-3 h-3" /> Reload
+                    </button>
+                  </div>
+                  <p className="mt-1 text-[10px] text-gray-600">
+                    Evaluate never edits the dataset. Prompt edits stay in this run's draft.
+                  </p>
+                </details>
+              )}
+
               {tab === 'history' && (
                 <RunHistory
                   runs={imageRuns}
@@ -1668,16 +2183,16 @@ function EvaluatePageInner() {
                   onRepeat={openBatchForRun}
                   onPromote={openPromote}
                   onDelete={deleteRun}
+                  onToggleStar={run => void updateRunReview(run, { starred: !run.starred })}
+                  onRate={(run, rating) => void updateRunReview(run, { rating: run.rating === rating ? null : rating })}
                 />
               )}
 
               {tab === 'activity' && (
                 <ActivityPanel
                   queue={queue}
-                  recent={recentRuns}
                   running={batchRunning}
                   unreadQueue={unreadQueue}
-                  unreadRecent={unreadRecent}
                   onStart={() => {
                     setUnreadQueue(0);
                     void runBatch();
@@ -1685,94 +2200,40 @@ function EvaluatePageInner() {
                   onPause={pauseBatch}
                   onClearFinished={() =>
                     setQueue(current => {
-                      const next = current.filter(item =>
-                        ['pending', 'running', 'interrupted'].includes(item.status),
-                      );
+                      const next = current.filter(item => item.status === 'pending' || item.status === 'running');
                       queueRef.current = next;
                       return next;
                     })
                   }
-                  onRemove={id =>
-                    setQueue(current => {
-                      const next = current.filter(item => item.id !== id);
-                      queueRef.current = next;
-                      return next;
-                    })
-                  }
+                  onRemove={removeQueueItem}
                   onRetry={retryQueueItem}
-                  onSelectRun={(runId, imagePath) => {
-                    const run =
-                      runs.find(entry => entry.id === runId) ||
-                      recentRuns.find(entry => entry.id === runId);
-                    if (run) {
-                      void selectRun(run, { switchToImage: true, switchTab: true });
-                      return;
-                    }
-                    setQuery('');
-                    setSelectedPath(imagePath);
-                    setSelectedRunId(runId);
-                    setTab('history');
-                  }}
                 />
               )}
 
-              {tab === 'caption' && (
-                <div className="space-y-2">
-                  <div className="rounded border border-gray-800 bg-gray-900/50 p-2 text-[11px] text-gray-400">
-                    <div className="flex items-center justify-between">
-                      <span className="font-semibold uppercase tracking-wide text-gray-400">
-                        Dataset caption (read-only)
-                      </span>
-                      <span>{captionBoxes?.length || 0} boxes</span>
-                    </div>
-                    <p className="mt-1 text-[10px] text-gray-600">
-                      Evaluate never edits the dataset. Open the prompt draft to change what this run uses; the
-                      caption file is left untouched.
-                    </p>
-                  </div>
-                  <textarea
-                    readOnly
-                    value={caption}
-                    rows={12}
-                    spellCheck={false}
-                    placeholder="No caption for this image."
-                    className="w-full rounded border border-gray-800 bg-gray-950 p-2 font-mono text-[10px] text-gray-300 resize-y"
-                  />
-                  <div className="flex flex-wrap gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => selectedImage && setPromptEditorPath(selectedImage.path)}
-                      disabled={!selectedImage}
-                      className="px-2 py-1 rounded bg-sky-700 hover:bg-sky-600 text-[11px] text-white disabled:opacity-40 flex items-center gap-1"
-                    >
-                      <Pencil className="w-3 h-3" /> Edit prompt &amp; boxes
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setPrompt(caption);
-                        setTab('run');
-                      }}
-                      disabled={!caption}
-                      className="px-2 py-1 rounded bg-gray-800 hover:bg-gray-700 text-[11px] text-gray-200 disabled:opacity-40 flex items-center gap-1"
-                    >
-                      <Clipboard className="w-3 h-3" /> Use caption as prompt
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setCaptionRefresh(value => value + 1)}
-                      className="px-2 py-1 rounded bg-gray-800 hover:bg-gray-700 text-[11px] text-gray-200 flex items-center gap-1"
-                    >
-                      <RefreshCw className="w-3 h-3" /> Reload
-                    </button>
-                  </div>
-                  {caption.trim().startsWith('{') && (
-                    <p className="text-[10px] text-gray-600">
-                      Ideogram captions carry bounding boxes. The prompt draft opens with them so you can adjust
-                      them for this evaluation; the dataset caption stays as it is.
-                    </p>
-                  )}
-                </div>
+              {tab === 'recent' && (
+                <RunListPanel
+                  runs={recentRuns}
+                  selectedRunId={selectedRunId}
+                  empty="No completed runs yet."
+                  hint="← → moves through recent results."
+                  onOpen={run => void selectRun(run, { switchToImage: true })}
+                  onToggleStar={run => void updateRunReview(run, { starred: !run.starred })}
+                  onRate={(run, rating) => void updateRunReview(run, { rating: run.rating === rating ? null : rating })}
+                  onPromote={openPromote}
+                />
+              )}
+
+              {tab === 'review' && (
+                <RunListPanel
+                  runs={reviewRuns}
+                  selectedRunId={selectedRunId}
+                  empty="Star or rate a result to keep it here for review."
+                  hint="← → moves through starred and rated results."
+                  onOpen={run => void selectRun(run, { switchToImage: true })}
+                  onToggleStar={run => void updateRunReview(run, { starred: !run.starred })}
+                  onRate={(run, rating) => void updateRunReview(run, { rating: run.rating === rating ? null : rating })}
+                  onPromote={openPromote}
+                />
               )}
             </div>
           </div>

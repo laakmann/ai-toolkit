@@ -23,26 +23,61 @@ export async function GET(request: Request) {
   if (resolved.kind === 'dataset' && resolved.context) {
     const context = resolved.context;
     const dataset = await contextDataset(context);
-    const sizeMultiple = sizeMultipleForArch(context.arch);
+    const linkedJob = context.linked_job ? await prisma.job.findUnique({ where: { id: context.linked_job.id } }) : null;
+    const processConfig = getProcessConfig(context.jobConfig);
+    const support = previewSupport(context.jobConfig);
+    const checkpoints = linkedJob ? await getJobCheckpoints({ id: linkedJob.id, name: linkedJob.name }) : [];
+    const processTrigger =
+      typeof processConfig?.train?.trigger_word === 'string' && processConfig.train.trigger_word.trim() !== ''
+        ? processConfig.train.trigger_word.trim()
+        : null;
+    const warnings = [...support.warnings];
+    if (linkedJob) {
+      warnings.push(
+        `Checkpoints come from ${linkedJob.name}. That job's config is only read; its datasets and settings are not changed.`,
+      );
+    } else {
+      warnings.push(
+        `Base model evaluation (${context.arch}). Results use the model's default base path and quantization.`,
+      );
+    }
     return NextResponse.json({
       kind: 'dataset',
       ref: resolved.ref,
-      job: null,
+      job: linkedJob
+        ? {
+            id: linkedJob.id,
+            name: linkedJob.name,
+            status: linkedJob.status,
+            gpu_ids: linkedJob.gpu_ids,
+            updated_at: linkedJob.updated_at,
+          }
+        : null,
       dataset,
+      linkedJob: linkedJob
+        ? {
+            id: linkedJob.id,
+            name: linkedJob.name,
+            status: linkedJob.status,
+            gpu_ids: linkedJob.gpu_ids,
+            updated_at: linkedJob.updated_at,
+          }
+        : null,
       associatedJobs: [],
       jobConfig: context.jobConfig,
       support: {
-        supported: !!context.arch,
-        reason: context.arch ? null : 'This context has no model architecture.',
-        warnings: [
-          `Base model evaluation (${context.arch}). Results use the model's default base path and quantization.`,
-        ],
+        supported: support.supported,
+        reason: support.reason,
+        warnings,
       },
       datasets: [dataset],
-      checkpoints: [],
-      baseLora: null,
-      triggerWord: context.trigger_word,
-      sizeMultiple,
+      checkpoints,
+      baseLora:
+        typeof processConfig?.network?.pretrained_lora_path === 'string'
+          ? processConfig.network.pretrained_lora_path
+          : null,
+      triggerWord: context.trigger_word || processTrigger,
+      sizeMultiple: sizeMultipleForArch(context.arch),
     });
   }
 

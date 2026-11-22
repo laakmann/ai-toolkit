@@ -1,9 +1,10 @@
 'use client';
 
-import { Copy, FolderPlus, RotateCcw, Trash2 } from 'lucide-react';
-import { aspectLabel } from '@/helpers/evaluation';
+import { Copy, Download, FolderPlus, RotateCcw, Trash2 } from 'lucide-react';
+import { aspectLabel, evaluationResultFilename } from '@/helpers/evaluation';
 import { encodeFilePathForUrl } from '@/utils/basic';
 import type { EvaluationRunSummary } from './types';
+import RunReviewControls from './RunReviewControls';
 
 interface Props {
   runs: EvaluationRunSummary[];
@@ -13,6 +14,8 @@ interface Props {
   onRepeat: (run: EvaluationRunSummary) => void;
   onPromote: (run: EvaluationRunSummary) => void;
   onDelete: (run: EvaluationRunSummary) => void;
+  onToggleStar: (run: EvaluationRunSummary) => void;
+  onRate: (run: EvaluationRunSummary, rating: number) => void;
 }
 
 const fmtDate = (iso: string) => {
@@ -28,6 +31,8 @@ export default function RunHistory({
   onRepeat,
   onPromote,
   onDelete,
+  onToggleStar,
+  onRate,
 }: Props) {
   if (runs.length === 0) {
     return (
@@ -42,6 +47,14 @@ export default function RunHistory({
       {runs.map(run => {
         const selected = selectedRunId === run.id;
         const promoted = run.promotions.length > 0;
+        const downloadName = evaluationResultFilename({
+          checkpointLabel: run.checkpoint_label,
+          checkpointStep: run.checkpoint_step,
+          sourceFilename: run.source_image_path,
+          seed: run.seed,
+          runId: run.id,
+          resultPath: run.result_path,
+        });
         return (
           <div
             key={run.id}
@@ -82,6 +95,14 @@ export default function RunHistory({
               </div>
             </button>
             <div className="mt-1 flex items-center gap-1">
+              <RunReviewControls
+                compact
+                starred={run.starred}
+                rating={run.rating}
+                onToggleStar={() => onToggleStar(run)}
+                onRate={rating => onRate(run, rating)}
+              />
+              <div className="flex-1" />
               <button
                 type="button"
                 onClick={() => onLoadSettings(run)}
@@ -106,6 +127,14 @@ export default function RunHistory({
               >
                 <FolderPlus className="w-3 h-3" /> Dataset
               </button>
+              <a
+                href={`/api/img/${encodeFilePathForUrl(run.result_path)}`}
+                download={downloadName}
+                className="text-gray-500 hover:text-gray-200"
+                title={`Download ${downloadName}`}
+              >
+                <Download className="w-3 h-3" />
+              </a>
               <div className="flex-1" />
               <button
                 type="button"

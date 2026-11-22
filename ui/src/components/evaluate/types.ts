@@ -31,6 +31,8 @@ export interface EvaluationContext {
   job: EvaluationJob | null;
   /** The dataset entry for a dataset/base-model context. */
   dataset: EvaluationDataset | null;
+  /** Present when a dataset context uses a training job's checkpoints. */
+  linkedJob?: EvaluationJob | null;
   associatedJobs?: EvaluationJob[];
   jobConfig: any;
   support: { supported: boolean; reason: string | null; warnings: string[] };
@@ -45,7 +47,14 @@ export interface EvaluationDatasetSummary {
   name: string;
   path: string;
   jobs: Array<{ id: string; name: string; status: string; updated_at: string }>;
-  contexts: Array<{ id: string; name: string; arch: string; dataset: string; updated_at: string }>;
+  contexts: Array<{
+    id: string;
+    name: string;
+    arch: string;
+    dataset: string;
+    updated_at: string;
+    linked_job?: { id: string; name: string } | null;
+  }>;
 }
 
 export interface EvaluationImage {
@@ -85,6 +94,9 @@ export interface EvaluationRunSummary {
   parent_run_id: string | null;
   result_path: string;
   promotions: EvaluationPromotion[];
+  /** A run is in the Review tickler when it is starred or rated. */
+  starred: boolean;
+  rating: number | null;
 }
 
 export interface ImageRunStat {
@@ -122,6 +134,13 @@ export interface EvaluationRunSettings {
   sample: Record<string, any>;
   result: Record<string, any>;
   promotions: EvaluationPromotion[];
+  review?: EvaluationRunReview;
+}
+
+export interface EvaluationRunReview {
+  starred?: boolean;
+  rating?: number | null;
+  updated_at?: string;
 }
 
 export interface FullEvaluationRun {

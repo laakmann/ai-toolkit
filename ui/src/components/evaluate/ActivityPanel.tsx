@@ -1,22 +1,18 @@
 'use client';
 
 import { Loader2, Pause, Play, RotateCcw, Trash2, X } from 'lucide-react';
-import { aspectLabel } from '@/helpers/evaluation';
 import { encodeFilePathForUrl } from '@/utils/basic';
-import type { EvalQueueItem, EvaluationRunSummary } from './types';
+import type { EvalQueueItem } from './types';
 
 interface Props {
   queue: EvalQueueItem[];
-  recent: EvaluationRunSummary[];
   running: boolean;
   unreadQueue: number;
-  unreadRecent: number;
   onStart: () => void;
   onPause: () => void;
   onClearFinished: () => void;
   onRemove: (id: string) => void;
   onRetry: (id: string) => void;
-  onSelectRun: (runId: string, imagePath: string) => void;
 }
 
 const statusClass = (status: EvalQueueItem['status']) => {
@@ -47,27 +43,19 @@ const statusLabel = (item: EvalQueueItem) => {
 const secs = (value?: number | null) =>
   typeof value === 'number' && Number.isFinite(value) ? `${value.toFixed(1)}s` : null;
 
-const fmtDate = (iso: string) => {
-  const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? iso : date.toLocaleString();
-};
-
 export default function ActivityPanel({
   queue,
-  recent,
   running,
   unreadQueue,
-  unreadRecent,
   onStart,
   onPause,
   onClearFinished,
   onRemove,
   onRetry,
-  onSelectRun,
 }: Props) {
   const pending = queue.filter(item => item.status === 'pending' || item.status === 'interrupted').length;
-  const done = queue.filter(item => item.status === 'done').length;
   const failed = queue.filter(item => item.status === 'error').length;
+  const runningCount = queue.filter(item => item.status === 'running').length;
 
   return (
     <div className="space-y-2">
@@ -82,7 +70,8 @@ export default function ActivityPanel({
             )}
           </span>
           <span className="text-[10px] text-gray-500">
-            {pending} pending · {done} done{failed ? ` · ${failed} failed` : ''}
+            {pending} pending{runningCount ? ` · ${runningCount} running` : ''}
+            {failed ? ` · ${failed} failed` : ''}
           </span>
         </div>
         <div className="mt-2 flex flex-wrap gap-1.5">
@@ -109,8 +98,9 @@ export default function ActivityPanel({
             onClick={onClearFinished}
             disabled={running || queue.length === 0}
             className="px-2 py-1 rounded bg-gray-800 hover:bg-gray-700 text-[11px] text-gray-200 disabled:opacity-40"
+            title="Remove failed and interrupted entries"
           >
-            Clear finished
+            Clear failed
           </button>
           <button
             type="button"
@@ -122,14 +112,15 @@ export default function ActivityPanel({
           </button>
         </div>
         <p className="mt-1.5 text-[10px] text-gray-600">
-          Runs are saved as they finish. Closing this tab pauses the queue; pending items resume here when you return.
+          Finished runs leave this queue automatically and appear in <span className="text-gray-400">Recent</span>.
+          Closing this tab pauses the queue; pending items resume here when you return.
         </p>
       </div>
 
       <div className="space-y-1">
         {queue.length === 0 && (
           <div className="rounded border border-dashed border-gray-800 p-3 text-center text-[11px] text-gray-600">
-            Click Generate to queue a run, or use Queue… for several images or checkpoints.
+            Nothing queued. Click Generate to add a run, or use Queue… for several images or checkpoints.
           </div>
         )}
         {queue.map(item => {
@@ -138,6 +129,14 @@ export default function ActivityPanel({
           return (
             <div key={item.id} className="rounded border border-gray-800 bg-gray-900/40 px-2 py-1.5">
               <div className="flex items-center gap-2">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img
+                  src={`/api/img/${encodeFilePathForUrl(item.imagePath)}?thumb=1`}
+                  alt={item.imageName}
+                  loading="lazy"
+                  className="w-9 h-9 rounded object-cover bg-gray-950 shrink-0"
+                  title={item.imagePath}
+                />
                 <span
                   className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                     item.status === 'running'
@@ -180,15 +179,6 @@ export default function ActivityPanel({
                     </div>
                   )}
                 </div>
-                {item.status === 'done' && item.runId && (
-                  <button
-                    type="button"
-                    onClick={() => onSelectRun(item.runId!, item.imagePath)}
-                    className="text-[10px] text-blue-300 hover:text-blue-200"
-                  >
-                    view
-                  </button>
-                )}
                 {item.status === 'error' || item.status === 'interrupted' || item.status === 'cancelled' ? (
                   <button
                     type="button"
@@ -209,61 +199,12 @@ export default function ActivityPanel({
                   <X className="w-3 h-3" />
                 </button>
               </div>
-              <div className="mt-0.5 truncate pl-3.5 text-[9px] text-gray-600" title={item.prompt}>
+              <div className="mt-0.5 truncate pl-12 text-[9px] text-gray-600" title={item.prompt}>
                 {item.prompt}
               </div>
             </div>
           );
         })}
-      </div>
-
-      <div className="pt-1">
-        <div className="mb-1 flex items-center gap-2">
-          <span className="text-[11px] font-semibold uppercase tracking-wide text-gray-400 flex-1">
-            Recently completed
-            {unreadRecent > 0 && (
-              <span className="ml-1.5 inline-flex min-w-4 items-center justify-center rounded-full bg-emerald-600 px-1 text-[9px] text-white">
-                {unreadRecent}
-              </span>
-            )}
-          </span>
-          <span className="text-[10px] text-gray-600">{recent.length} run{recent.length === 1 ? '' : 's'}</span>
-        </div>
-        {recent.length === 0 ? (
-          <div className="rounded border border-dashed border-gray-800 p-3 text-center text-[11px] text-gray-600">
-            No completed runs yet.
-          </div>
-        ) : (
-          <div className="space-y-1">
-            {recent.map(run => (
-              <button
-                key={run.id}
-                type="button"
-                onClick={() => onSelectRun(run.id, run.source_image_path)}
-                className="w-full flex items-center gap-2 rounded border border-gray-800 bg-gray-900/30 p-1.5 text-left hover:border-gray-600"
-                title={run.prompt_preview}
-              >
-                {/* eslint-disable-next-line @next/next/no-img-element */}
-                <img
-                  src={`/api/img/${encodeFilePathForUrl(run.result_path)}`}
-                  alt={run.prompt_preview}
-                  loading="lazy"
-                  className="w-10 h-10 rounded object-cover bg-gray-950 shrink-0"
-                />
-                <div className="min-w-0 flex-1">
-                  <div className="truncate text-[11px] text-gray-200">{run.checkpoint_label}</div>
-                  <div className="truncate text-[10px] text-gray-500">
-                    {run.width && run.height
-                      ? `${run.width}×${run.height} · ${aspectLabel(run.width, run.height)} · `
-                      : ''}
-                    {run.seconds != null ? secs(run.seconds) : `seed ${run.seed ?? '?'}`}
-                  </div>
-                  <div className="truncate text-[9px] text-gray-600">{fmtDate(run.created_at)}</div>
-                </div>
-              </button>
-            ))}
-          </div>
-        )}
       </div>
     </div>
   );

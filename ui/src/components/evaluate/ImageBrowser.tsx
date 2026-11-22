@@ -15,6 +15,7 @@ interface Props {
   datasets: EvaluationDataset[];
   selectedDatasets: string[];
   onToggleDataset: (name: string) => void;
+  onSelectDatasets: (names: string[]) => void;
   query: string;
   onQueryChange: (query: string) => void;
   scope: SearchScope;
@@ -54,6 +55,7 @@ export default function ImageBrowser({
   datasets,
   selectedDatasets,
   onToggleDataset,
+  onSelectDatasets,
   query,
   onQueryChange,
   scope,
@@ -128,30 +130,55 @@ export default function ImageBrowser({
             title="Rebuild the caption index"
             className="p-1.5 rounded-md border border-gray-700 text-gray-400 hover:text-gray-100 hover:bg-gray-800"
           >
-            {status === 'loading' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
+            {status === 'loading' ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <RefreshCw className="w-3.5 h-3.5" />
+            )}
           </button>
         </div>
 
         {datasets.length > 1 && (
-          <div className="flex flex-wrap gap-1">
-            {datasets.map(dataset => {
-              const active = selectedDatasets.includes(dataset.name);
-              return (
-                <button
-                  key={dataset.name}
-                  type="button"
-                  onClick={() => onToggleDataset(dataset.name)}
-                  title={dataset.path}
-                  className={`px-1.5 py-0.5 rounded text-[10px] border ${
-                    active
-                      ? 'bg-blue-900/40 border-blue-700 text-blue-200'
-                      : 'bg-gray-900 border-gray-700 text-gray-500'
-                  }`}
-                >
-                  {dataset.name}
-                </button>
-              );
-            })}
+          <div className="flex items-center gap-1">
+            <div className="flex flex-wrap gap-1 flex-1 min-w-0">
+              {datasets.map(dataset => {
+                const active = selectedDatasets.includes(dataset.name);
+                return (
+                  <button
+                    key={dataset.name}
+                    type="button"
+                    onClick={event => {
+                      if (event.altKey) onSelectDatasets([dataset.name]);
+                      else onToggleDataset(dataset.name);
+                    }}
+                    title={`${dataset.path}\nClick to toggle · Alt-click to show only this dataset`}
+                    className={`px-1.5 py-0.5 rounded text-[10px] border ${
+                      active
+                        ? 'bg-blue-900/40 border-blue-700 text-blue-200'
+                        : 'bg-gray-900 border-gray-700 text-gray-500'
+                    }`}
+                  >
+                    {dataset.name}
+                  </button>
+                );
+              })}
+            </div>
+            <button
+              type="button"
+              onClick={() => onSelectDatasets(datasets.map(dataset => dataset.name))}
+              className="shrink-0 text-[10px] text-gray-500 hover:text-gray-200"
+              title="Select all datasets"
+            >
+              All
+            </button>
+            <button
+              type="button"
+              onClick={() => onSelectDatasets([])}
+              className="shrink-0 text-[10px] text-gray-500 hover:text-gray-200"
+              title="Unselect all datasets"
+            >
+              None
+            </button>
           </div>
         )}
 
@@ -185,7 +212,8 @@ export default function ImageBrowser({
 
         <div className="flex items-center gap-2 text-[11px] text-gray-500">
           <span>
-            {visible.length.toLocaleString()} image{visible.length === 1 ? '' : 's'} · {testedCount.toLocaleString()} tested
+            {visible.length.toLocaleString()} image{visible.length === 1 ? '' : 's'} · {testedCount.toLocaleString()}{' '}
+            tested
           </span>
           <div className="flex-1" />
           <button
@@ -195,11 +223,7 @@ export default function ImageBrowser({
           >
             Select shown
           </button>
-          <button
-            type="button"
-            onClick={() => onCheckAll([])}
-            className="text-gray-500 hover:text-gray-200"
-          >
+          <button type="button" onClick={() => onCheckAll([])} className="text-gray-500 hover:text-gray-200">
             Clear
           </button>
         </div>
