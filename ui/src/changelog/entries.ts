@@ -10,7 +10,7 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
       'Browsing Evaluate no longer produces routine replace-settings prompts. Each image keeps its own prompt and sampling draft, the queue clears finished runs into a Recent tab, results can be starred or rated for review, and dataset contexts can borrow a job’s LoRA checkpoints without editing that job.',
     bullets: [
       'Prompt, size, checkpoint, trigger, and seed edits are cached per image and restored when you navigate back. A fresh image resets to Aspect at the context’s megapixel default, so loading a run only asks before replacing an actual draft.',
-      'The comparison mode (Target, Result, Overlay, Side by side) is remembered across images. The run strip can be sorted by generation order, newest first, checkpoint step, or seed, and the arrow keys walk the strip.',
+      'The comparison mode (Target, Result, Overlay, Side by side) is remembered across images. The run strip can be sorted by generation order, newest first, checkpoint step, or seed, the arrow keys walk the strip, and the selected thumbnail is kept in view.',
       'Finished queue items leave the **Queue** tab automatically. The new **Recent** tab shows target and result thumbnails for completed runs and arrow keys move through it as an image index without jumping to Run.',
       'Runs can be starred and rated 1–5. The **Review** tab keeps those marks, which are stored beside the run with its target image and exact prompt.',
       'Every target and result pane has a download action with a descriptive filename that includes the job, step, source image, seed, and short run id.',
@@ -22,7 +22,7 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
     date: '2026-11-21',
     kind: 'feature',
     area: 'ui',
-    commits: ['29ea6133'],
+    commits: ['29ea6133', 'e6b67ee4'],
     where: [
       { label: 'Evaluate → Recent', href: '/evaluate' },
       { label: 'Evaluate → Review', href: '/evaluate' },

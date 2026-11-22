@@ -5,12 +5,14 @@ import type { ChangelogCommit, ChangelogRange } from './types';
 export const CHANGELOG_BASE: ChangelogRange = {
   baseCommit: "4a7f28532ed6fe81d9f8c00718878bb3b8739015",
   baseVersion: "0.13.42",
-  headCommit: "29ea6133ab3ee25a1541d95b6d3e24c109ff2edb",
+  headCommit: "e6b67ee404c649ceb811787df8bdf310d9fb181b",
   branch: "test",
   generatedAt: "2026-11-21",
 };
 
 export const CHANGELOG_COMMITS: ChangelogCommit[] = [
+  { hash: "e6b67ee404c649ceb811787df8bdf310d9fb181b", shortHash: "e6b67ee4", date: "2026-11-21", type: "fix", scope: "evaluate", subject: "keep the selected run visible and place the lightbox download cleanly" },
+  { hash: "4b19d55177d4cf8530a64ab64d09a84a81fde19e", shortHash: "4b19d551", date: "2026-11-21", type: "chore", scope: "changelog", subject: "note the Evaluate review workflow" },
   { hash: "29ea6133ab3ee25a1541d95b6d3e24c109ff2edb", shortHash: "29ea6133", date: "2026-11-21", type: "feat", scope: "evaluate", subject: "streamline review workflow and add dataset job contexts" },
   { hash: "b7b55a8b66294d3c655ebe88ce35684f3dc44739", shortHash: "b7b55a8b", date: "2026-11-21", type: "chore", scope: "changelog", subject: "note the Evaluate prompt draft editor" },
   { hash: "c81aaf33a60c8fbc16c1f223f48212efb7b9e32e", shortHash: "c81aaf33", date: "2026-11-21", type: "fix", scope: "evaluate", subject: "edit a prompt draft instead of writing the dataset caption" },
