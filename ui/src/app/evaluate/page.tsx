@@ -14,7 +14,6 @@ import {
   Play,
   RefreshCw,
   Sparkles,
-  Star,
 } from 'lucide-react';
 import { TopBar } from '@/components/layout';
 import { openConfirm } from '@/components/ConfirmModal';
