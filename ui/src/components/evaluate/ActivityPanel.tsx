@@ -10,7 +10,9 @@ interface Props {
   unreadQueue: number;
   onStart: () => void;
   onPause: () => void;
-  onClearFinished: () => void;
+  onClearPending: () => void;
+  onClearFailed: () => void;
+  onClearAll: () => void;
   onRemove: (id: string) => void;
   onRetry: (id: string) => void;
 }
@@ -49,13 +51,17 @@ export default function ActivityPanel({
   unreadQueue,
   onStart,
   onPause,
-  onClearFinished,
+  onClearPending,
+  onClearFailed,
+  onClearAll,
   onRemove,
   onRetry,
 }: Props) {
   const pending = queue.filter(item => item.status === 'pending' || item.status === 'interrupted').length;
   const failed = queue.filter(item => item.status === 'error').length;
   const runningCount = queue.filter(item => item.status === 'running').length;
+  const failedClearable = queue.filter(item => ['error', 'interrupted', 'cancelled'].includes(item.status)).length;
+  const inactive = queue.filter(item => item.status !== 'running').length;
 
   return (
     <div className="space-y-2">
@@ -95,18 +101,28 @@ export default function ActivityPanel({
           )}
           <button
             type="button"
-            onClick={onClearFinished}
-            disabled={running || queue.length === 0}
+            onClick={onClearPending}
+            disabled={pending === 0}
             className="px-2 py-1 rounded bg-gray-800 hover:bg-gray-700 text-[11px] text-gray-200 disabled:opacity-40"
-            title="Remove failed and interrupted entries"
+            title="Remove waiting runs. The active run keeps going."
+          >
+            Clear pending
+          </button>
+          <button
+            type="button"
+            onClick={onClearFailed}
+            disabled={failedClearable === 0}
+            className="px-2 py-1 rounded bg-gray-800 hover:bg-gray-700 text-[11px] text-gray-200 disabled:opacity-40"
+            title="Remove failed and interrupted entries."
           >
             Clear failed
           </button>
           <button
             type="button"
-            onClick={() => queue.forEach(item => onRemove(item.id))}
-            disabled={running || queue.length === 0}
+            onClick={onClearAll}
+            disabled={inactive === 0}
             className="px-2 py-1 rounded bg-gray-800 hover:bg-gray-700 text-[11px] text-gray-200 disabled:opacity-40 flex items-center gap-1"
+            title="Remove every queued item except the active run."
           >
             <Trash2 className="w-3 h-3" /> Clear all
           </button>

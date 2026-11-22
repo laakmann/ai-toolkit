@@ -1243,6 +1243,46 @@ function EvaluatePageInner() {
     });
   };
 
+  const replaceQueue = (next: EvalQueueItem[]) => {
+    queueRef.current = next;
+    setQueue(next);
+  };
+
+  const clearPendingQueue = () => {
+    const before = queueRef.current;
+    const next = before.filter(item => item.status !== 'pending' && item.status !== 'interrupted');
+    if (next.length === before.length) return;
+    replaceQueue(next);
+    setNotice(
+      `Cleared ${before.length - next.length} pending run${
+        before.length - next.length === 1 ? '' : 's'
+      }. The active run will finish.`,
+    );
+  };
+
+  const clearFailedQueue = () => {
+    const before = queueRef.current;
+    const next = before.filter(item => !['error', 'interrupted', 'cancelled'].includes(item.status));
+    if (next.length === before.length) return;
+    replaceQueue(next);
+    setNotice(
+      `Cleared ${before.length - next.length} failed queue entr${before.length - next.length === 1 ? 'y' : 'ies'}.`,
+    );
+  };
+
+  const clearInactiveQueue = () => {
+    const before = queueRef.current;
+    // Never remove the active row: its progress and Cancel action must stay.
+    const next = before.filter(item => item.status === 'running');
+    if (next.length === before.length) return;
+    replaceQueue(next);
+    setNotice(
+      `Cleared ${before.length - next.length} queued run${
+        before.length - next.length === 1 ? '' : 's'
+      }. The active run will finish.`,
+    );
+  };
+
   const enqueueItems = (items: EvalQueueItem[], autoStart: boolean) => {
     if (items.length === 0) return;
     const next = [...queueRef.current, ...items];
@@ -2202,13 +2242,9 @@ function EvaluatePageInner() {
                     void runBatch();
                   }}
                   onPause={pauseBatch}
-                  onClearFinished={() =>
-                    setQueue(current => {
-                      const next = current.filter(item => item.status === 'pending' || item.status === 'running');
-                      queueRef.current = next;
-                      return next;
-                    })
-                  }
+                  onClearPending={clearPendingQueue}
+                  onClearFailed={clearFailedQueue}
+                  onClearAll={clearInactiveQueue}
                   onRemove={removeQueueItem}
                   onRetry={retryQueueItem}
                 />
