@@ -4,6 +4,60 @@ export const CHANGELOG_REPO_URL = 'https://github.com/laakmann/ai-toolkit';
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    id: 'slider-bpp-and-controls',
+    title:
+      'Slider training gains a working Blank Prompt Preservation term, a separated loss graph, and Guidance/Anchor strength controls',
+    summary:
+      'Blank Prompt Preservation used to be skipped by the Concept Slider because the slider replaces the diffusion loss. It is now applied inside the guided loss as an independent, separately weighted term, and the slider card exposes the guidance and anchor strengths that were previously YAML-only.',
+    bullets: [
+      'BPP now runs in the Concept Slider as an additive term scaled by `train.blank_prompt_preservation_multiplier`, instead of being folded into the slider average or silently ignored.',
+      'The slider logs `loss/slider`, `loss/anchor`, and `loss/preservation` separately, so the loss graph shows which component is moving instead of one blended curve.',
+      'The New Job → Concept Slider card exposes **Guidance Strength** and **Anchor Strength**, and explains that a blank **Anchor Class** already preserves the unconditional prompt.',
+      'A blank anchor and BPP share the same forward pass, so enabling both adds a second weighted copy rather than a second model pass.',
+    ],
+    date: '2026-11-23',
+    kind: 'feature',
+    area: 'training',
+    commits: [],
+    configKeys: [
+      'train.blank_prompt_preservation',
+      'train.blank_prompt_preservation_multiplier',
+      'slider.guidance_strength',
+      'slider.anchor_strength',
+      'slider.anchor_class',
+    ],
+    where: [
+      { label: 'New Job → Concept Slider', href: '/jobs/new' },
+      { label: 'Documents → Slider training', href: '/docs?a=slider-training' },
+    ],
+  },
+  {
+    id: 'slider-correlated-traits',
+    title: 'Slider training can hold or push traits that move with the slider',
+    summary:
+      'Phenotypically coupled traits can now be named with their own positive/negative prompt pair. The trainer removes the coupled component from the slider direction before building the target, or pushes along it with a signed strength, without adding a LoRA pass or diluting the slider loss.',
+    bullets: [
+      '`slider.correlated_traits` takes prompt pairs such as **person with raised eyebrows** / **person with lowered eyebrows**. The difference between them is the trait direction.',
+      '**Hold** removes the projection of the slider direction on the trait direction, so the trait stays where the base model put it. **Push** adds a signed offset along the trait direction instead.',
+      '`strength` is the single knob: 1 removes the coupled component, 0.5 removes half, greater than 1 over-removes and pushes the trait the other way, and a negative value amplifies it.',
+      'The New Job → Concept Slider card has a repeatable **Correlated Traits** list with name, positive, negative, mode, and strength fields.',
+      'The trainer logs `slider/corr/<name>` and `slider/corr_left/<name>`, the cosine before and after decorrelation, so you can see whether the trait was coupled and whether the term worked.',
+    ],
+    date: '2026-11-23',
+    kind: 'feature',
+    area: 'training',
+    commits: [],
+    configKeys: [
+      'slider.correlated_traits',
+      'slider.correlated_traits.mode',
+      'slider.correlated_traits.strength',
+    ],
+    where: [
+      { label: 'New Job → Concept Slider', href: '/jobs/new' },
+      { label: 'Documents → Slider training', href: '/docs?a=slider-training' },
+    ],
+  },
+  {
     id: 'evaluate-review-workflow',
     title:
       'Evaluate remembers per-image drafts, separates the queue from recent results, and can use a job’s checkpoints with any dataset',

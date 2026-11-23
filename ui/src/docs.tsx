@@ -347,8 +347,124 @@ const docs: { [key: string]: ConfigDoc } = {
         training, a prior prediction is made with a blank prompt and with the LoRA disabled. This prediction is then
         used as a target on an additional training step with a blank prompt, to preserve the model's knowledge when no
         prompt is given. This helps the model to not overfit to the prompt and retain its generalization capabilities.
+        <br />
+        <br />
+        Concept Slider training replaces the normal diffusion loss, so BPP is applied there as an independent additive
+        term with its own multiplier instead of being folded into the slider average. It is logged separately as{' '}
+        <strong>loss/preservation</strong>. A blank Anchor Class already preserves the unconditional prompt; enabling
+        both simply adds a second, separately weighted copy of that term.
       </>
     ),
+    href: '/docs?a=slider-training',
+  },
+  'slider.target_class': {
+    title: 'Slider Target Class',
+    description: (
+      <>
+        The base concept whose representation is being adjusted, e.g. <strong>person</strong>. The slider is trained
+        to move this concept along the positive/negative axis. Leave it blank to affect everything globally, which is
+        more likely to pick up unrelated changes.
+      </>
+    ),
+    href: '/docs?a=slider-training',
+  },
+  'slider.positive_prompt': {
+    title: 'Slider Positive Prompt',
+    description: (
+      <>
+        The prompt for the positive end of the slider, e.g. <strong>person who is happy</strong>. This is the concept
+        that gets amplified at positive multipliers and inverted at negative ones. Keep it otherwise identical to the
+        negative prompt: words that differ in pose, expression or setting become part of the learned direction.
+      </>
+    ),
+    href: '/docs?a=slider-training',
+  },
+  'slider.negative_prompt': {
+    title: 'Slider Negative Prompt',
+    description: (
+      <>
+        The prompt for the negative end of the slider, e.g. <strong>person who is sad</strong>. It should be the polar
+        opposite of the positive prompt. The difference between the two is the training target, so it defines what the
+        slider can and cannot change.
+      </>
+    ),
+    href: '/docs?a=slider-training',
+  },
+  'slider.anchor_class': {
+    title: 'Slider Anchor Class',
+    description: (
+      <>
+        An optional prompt whose prediction the slider is penalized for moving. Blank preserves the unconditional
+        (empty) prompt, which behaves like Blank Prompt Preservation. Set a specific prompt to hold that concept
+        steady, e.g. a character trigger or an attribute you do not want to change. Set it to null in YAML to disable
+        the anchor entirely. Anchors slow convergence and can partially oppose the intended change.
+      </>
+    ),
+    href: '/docs?a=slider-training',
+  },
+  'slider.guidance_strength': {
+    title: 'Slider Guidance Strength',
+    description: (
+      <>
+        How far the training target extrapolates along the positive-minus-negative direction. Default 3.0; 2.0 is a
+        gentler starting point when the prompts are close to the target class. Values that are too high make the
+        network overshoot and produce artifacts at moderate inference multipliers.
+      </>
+    ),
+    href: '/docs?a=slider-training',
+  },
+  'slider.anchor_strength': {
+    title: 'Slider Anchor Strength',
+    description: (
+      <>
+        Multiplier for the anchor loss. 1.0 is the default and is strong; 0.1 to 0.3 is a better starting range when
+        you want to tamp down incidental changes without fighting the slider. The anchor term is averaged into the
+        slider loss, so a very strong anchor weakens the effect.
+      </>
+    ),
+    href: '/docs?a=slider-training',
+  },
+  'slider.correlated_traits': {
+    title: 'Slider Correlated Traits',
+    description: (
+      <>
+        Prompt pairs for traits that move with the slider because the base model couples them. Each pair defines a
+        direction from its positive minus negative prompt, e.g. <strong>person with raised eyebrows</strong> minus{' '}
+        <strong>person with lowered eyebrows</strong>. Before the target is built, the trainer removes the part of the
+        slider direction that points along that trait, or pushes along it.
+        <br />
+        <br />
+        This is the training-time equivalent of subtracting a second slider at inference. It costs one extra frozen
+        prediction per prompt in the pair, but no extra LoRA pass, and it does not dilute the slider loss the way an
+        anchor does. Keep the two prompts identical except for the trait so the direction isolates it.
+      </>
+    ),
+    href: '/docs?a=slider-training',
+  },
+  'slider.correlated_traits.mode': {
+    title: 'Slider Correlated Trait Mode',
+    description: (
+      <>
+        <strong>Hold</strong> removes the trait&apos;s component from the slider direction, so the trait stays where the
+        base model put it. <strong>Push</strong> adds a signed offset along the trait direction instead. Hold is the
+        usual choice for a trait that is dragged along by the slider; push is for deliberately moving the trait the
+        other way.
+      </>
+    ),
+    href: '/docs?a=slider-training',
+  },
+  'slider.correlated_traits.strength': {
+    title: 'Slider Correlated Trait Strength',
+    description: (
+      <>
+        How much of the correlated component to remove in <strong>Hold</strong> mode: 1.0 removes it completely, 0.5
+        removes half, greater than 1 over-removes and pushes the trait the other way, and a negative value amplifies
+        the correlation. In <strong>Push</strong> mode it is a signed offset relative to the slider direction&apos;s
+        magnitude. The <strong>corr</strong> and <strong>corr_left</strong> log lines show the before and after cosine
+        so you can see whether the trait was coupled and whether the term worked.
+      </>
+    ),
+    href: '/docs?a=slider-training',
   },
   'train.pool_datasets': {
     title: 'Pool Datasets',

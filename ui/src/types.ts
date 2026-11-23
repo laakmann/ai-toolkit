@@ -376,6 +376,15 @@ export interface LoggingConfig {
   use_ui_logger: boolean;
 }
 
+export interface CorrelatedTraitConfig {
+  name?: string;
+  positive: string;
+  negative: string;
+  /** hold removes the trait component; push adds a signed offset along it. */
+  mode?: 'hold' | 'push';
+  strength?: number;
+}
+
 export interface SliderConfig {
   guidance_strength?: number;
   anchor_strength?: number;
@@ -383,6 +392,7 @@ export interface SliderConfig {
   negative_prompt?: string;
   target_class?: string;
   anchor_class?: string | null;
+  correlated_traits?: CorrelatedTraitConfig[];
 }
 
 export interface ProcessConfig {

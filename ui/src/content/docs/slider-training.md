@@ -1,0 +1,95 @@
+---
+title: How slider training learns, and how to keep it surgical
+summary: The text prompts define the direction; the images define where it is applied. What that means for dataset design, anchors, correlated-trait decorrelation, Blank Prompt Preservation, cropping, and timestep bias.
+tags: [slider, training, dataset]
+order: 30
+---
+
+A slider LoRA is a directional knob: positive multipliers push a concept one way, negative the other, and zero leaves the base model alone. The training objective is comparative rather than reconstructive, which changes what the dataset is for.
+
+## One step
+
+The Concept Slider (`extensions_built_in/concept_slider/ConceptSliderTrainer.py`) does this each step:
+
+1. Take a dataset image, VAE-encode it, pick a random timestep, and noise it.
+2. With the LoRA disabled, run the frozen model on those noisy latents for `positive`, `target_class`, `negative`, and any correlated-trait prompt pairs.
+3. Build the target: `neutral + guidance_strength * (positive − negative)`, with correlated-trait components removed or pushed, then rescaled to the neutral prediction's mean and std.
+4. Run the LoRA at multiplier `+1` and `−1`, and regress each prediction onto the matching target.
+5. If an anchor is set, also regress the anchor prompt's prediction onto the frozen model's anchor prediction.
+
+The image never supplies the direction. It supplies a **practice point**: a latent where the text-defined direction must be reproduced.
+
+## Direction vs. domain
+
+Because the direction comes from the tokens, the dataset's job is **domain coverage**, not "show me both sides of the slider". For a prompt-based slider you do not need big-ear and small-ear images; you need images from the contexts where the slider will be used.
+
+That also means a narrow or confounded dataset does not change *what* the direction is, but it does change *where the slider is valid*. If every image shares a look, the LoRA only has to be correct in that look. At inference elsewhere the effect can weaken or drag the look along.
+
+Practical goals:
+
+- Cover the shot types, angles, and resolutions you will render at.
+- Vary the things you do **not** want to move (identity, outfit, background, lighting, pose, expression) so the slider cannot bind to them.
+- Do not let the trait co-vary with the domain. If the only full-body images are also the only ones with one look, you have trained a look slider.
+- A small, diverse, unconfounded set beats a large, correlated one. `num_repeats: 1` is usually right; repetition buys convergence, not coverage.
+
+## Anchors
+
+`slider.anchor_class` adds an MSE term between the LoRA's prediction for that prompt and the frozen model's prediction, scaled by `slider.anchor_strength`.
+
+- Blank (`''`, the UI default) preserves the unconditional prompt. That is effectively Blank Prompt Preservation.
+- A specific prompt holds that concept steady, for example a character trigger or an attribute you do not want changed.
+- It is blunt and it slows convergence; it will partially oppose the intended change. `anchor_strength` 0.1–0.3 is a better starting range than 1.0.
+- Set `anchor_class: null` in YAML to disable it entirely.
+
+## Correlated traits
+
+If a trait is phenotypically coupled to the one you are sliding, the base model's direction contains both. `slider.correlated_traits` adds a prompt pair per coupled trait and removes its component from the slider direction before the target is built:
+
+```yaml
+slider:
+  correlated_traits:
+    - name: eyebrows
+      positive: person with raised eyebrows
+      negative: person with lowered eyebrows
+      mode: hold
+      strength: 1.0
+```
+
+At each step the trainer computes `d_trait = F(positive) − F(negative)` with the LoRA disabled, then:
+
+```
+u = d_trait / ||d_trait||
+d_slider = d_slider − strength * (d_slider · u) * u
+```
+
+`mode: hold` does the subtraction; `mode: push` adds `strength * ||d_slider|| * u` instead. `strength: 1` removes the coupled component, `0.5` removes half, greater than 1 over-removes and pushes the trait the other way, and a negative value amplifies it. The `slider/corr/<name>` and `slider/corr_left/<name>` logs show the cosine before and after, so you can see whether the trait was coupled and whether the term worked.
+
+This costs one extra frozen prediction per prompt in the pair, not an extra LoRA pass, and it does not dilute the slider loss the way an anchor does. It is still a linear, per-timestep approximation: if the two directions are nearly collinear, removing the trait also removes most of the slider. The trainer skips the decorrelation for that batch item rather than training on a degenerate target, but that is a signal that the base model does not separate the traits. A text slider cannot create separation from nothing.
+
+## Blank Prompt Preservation
+
+`train.blank_prompt_preservation` normally rides on the diffusion loss, which sliders replace. In the Concept Slider it is applied as an **independent additive term** inside the guided loss, scaled by `train.blank_prompt_preservation_multiplier`, and logged as `loss/preservation`. The slider also logs `loss/slider` and `loss/anchor` so the graph can show the decomposition.
+
+If `anchor_class` is blank, the anchor and BPP are the same forward pass and are reused; enabling both simply adds a second, separately weighted copy of the preservation term.
+
+## Cropping to the trait
+
+Cropping can help a lot for local traits and can hurt if done carelessly.
+
+- **Help:** the trait gets more latent pixels (at 1024 a full-body ear can be a couple of latent pixels), the loss is dominated by the trait region, and a spatially separable confound can be physically excluded.
+- **Hurt:** it changes the domain (you may get a close-up-only slider), can remove context the model needs to identify the trait, and inconsistent framing or zoom changes apparent size — which matters for size traits.
+- **Recipe:** crop to the trait plus minimal identifying context, with a consistent framing, and keep a few uncropped frames so the slider does not become crop-only.
+
+## Timestep bias
+
+A slider has to be valid across the sampling trajectory, so coverage matters.
+
+- `linear` and, on flow models, `shift` (inference-matched) are the safe choices. `sigmoid` concentrates in the middle and can starve the high-noise (structure) and low-noise (detail) ends.
+- Global/semantic traits (build, age, mood) need high-noise coverage; local/detail traits (ear size, eye colour) need low-noise coverage. Use the Timestep Bias control as a soft nudge, not a replacement for coverage.
+- `min_snr_gamma` is a better lever than skewing the distribution: it keeps coverage and down-weights the unreliable high-noise steps.
+
+## Surgicality
+
+The dominant factor is the purity of `positive − negative`. If the two prompts differ in pose, expression, or setting, that becomes part of the direction, and no dataset composition removes it. After that: lower LR, fewer steps, the earliest checkpoint that shows the effect, the weakest inference multiplier that works, and a modest rank.
+
+If the trait is phenotypically coupled to others in the base model, `slider.correlated_traits` can remove the linear part of the coupling during training. If the coupling is nonlinear or the directions are nearly collinear, the reliable fixes are manufactured image pairs (the direction comes from the edit, not the prior), subtracting a second slider at inference, or masking the edit to the trait's region.

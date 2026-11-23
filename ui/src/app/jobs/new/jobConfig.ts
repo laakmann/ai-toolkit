@@ -30,6 +30,7 @@ export const defaultSliderConfig: SliderConfig = {
   negative_prompt: 'person who is sad',
   target_class: 'person',
   anchor_class: '',
+  correlated_traits: [],
 };
 
 export const defaultCompileOptions = {

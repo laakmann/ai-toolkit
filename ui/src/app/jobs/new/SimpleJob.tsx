@@ -94,6 +94,8 @@ export default function SimpleJob({
     return sections;
   }, [modelArch, jobType]);
 
+  const correlatedTraits = jobConfig.config.process[0].slider?.correlated_traits ?? [];
+
   const isVideoModel = !!(modelArch?.group === 'video');
   const isAudioModel = !!(modelArch?.group === 'audio');
   // text-generating models: samples are media in, text out (no size)
@@ -697,6 +699,7 @@ export default function SimpleJob({
             <Card title="Slider">
               <TextInput
                 label="Target Class"
+                docKey="slider.target_class"
                 className=""
                 value={jobConfig.config.process[0].slider?.target_class ?? ''}
                 onChange={value => setJobConfig(value, 'config.process[0].slider.target_class')}
@@ -704,6 +707,7 @@ export default function SimpleJob({
               />
               <TextInput
                 label="Positive Prompt"
+                docKey="slider.positive_prompt"
                 className=""
                 value={jobConfig.config.process[0].slider?.positive_prompt ?? ''}
                 onChange={value => setJobConfig(value, 'config.process[0].slider.positive_prompt')}
@@ -711,6 +715,7 @@ export default function SimpleJob({
               />
               <TextInput
                 label="Negative Prompt"
+                docKey="slider.negative_prompt"
                 className=""
                 value={jobConfig.config.process[0].slider?.negative_prompt ?? ''}
                 onChange={value => setJobConfig(value, 'config.process[0].slider.negative_prompt')}
@@ -718,11 +723,127 @@ export default function SimpleJob({
               />
               <TextInput
                 label="Anchor Class"
+                docKey="slider.anchor_class"
                 className=""
                 value={jobConfig.config.process[0].slider?.anchor_class ?? ''}
                 onChange={value => setJobConfig(value, 'config.process[0].slider.anchor_class')}
                 placeholder=""
               />
+              <div className="text-xs text-gray-500 -mt-2">
+                Blank preserves the unconditional prompt (like Blank Prompt Preservation). Set it to a
+                prompt to hold that concept steady, or to null in YAML to disable the anchor.
+              </div>
+              <NumberInput
+                label="Guidance Strength"
+                docKey="slider.guidance_strength"
+                value={jobConfig.config.process[0].slider?.guidance_strength ?? 3.0}
+                onChange={value => setJobConfig(value ?? 3.0, 'config.process[0].slider.guidance_strength')}
+                min={0}
+                placeholder="3.0"
+              />
+              <NumberInput
+                label="Anchor Strength"
+                docKey="slider.anchor_strength"
+                value={jobConfig.config.process[0].slider?.anchor_strength ?? 1.0}
+                onChange={value => setJobConfig(value ?? 1.0, 'config.process[0].slider.anchor_strength')}
+                min={0}
+                placeholder="1.0"
+              />
+              <FormGroup label="Correlated Traits" docKey="slider.correlated_traits" className="pt-2">
+                <div className="text-xs text-gray-500">
+                  Optional prompt pairs for traits that move with the slider. <strong>Hold</strong> removes the
+                  trait&apos;s component from the learned direction; <strong>Push</strong> adds a signed offset along
+                  it. In Hold mode, strength 1 = hold, &gt;1 = push opposite, &lt;1 = partial, &lt;0 = amplify. In
+                  Push mode it is a signed offset relative to the slider direction.
+                </div>
+                {correlatedTraits.map((trait, i) => (
+                  <div key={i} className="rounded border border-gray-800 bg-gray-950/40 p-2 space-y-1">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs text-gray-400">Trait {i + 1}</span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setJobConfig(
+                            correlatedTraits.filter((_, idx) => idx !== i),
+                            'config.process[0].slider.correlated_traits',
+                          )
+                        }
+                        className="rounded-full p-1 text-sm text-gray-400 hover:text-red-400"
+                        title="Remove correlated trait"
+                      >
+                        <X />
+                      </button>
+                    </div>
+                    <TextInput
+                      label="Name"
+                      value={trait.name ?? ''}
+                      onChange={value =>
+                        setJobConfig(value, `config.process[0].slider.correlated_traits[${i}].name`)
+                      }
+                      placeholder="eg. eyebrows"
+                    />
+                    <TextInput
+                      label="Positive"
+                      value={trait.positive ?? ''}
+                      onChange={value =>
+                        setJobConfig(value, `config.process[0].slider.correlated_traits[${i}].positive`)
+                      }
+                      placeholder="eg. person with raised eyebrows"
+                    />
+                    <TextInput
+                      label="Negative"
+                      value={trait.negative ?? ''}
+                      onChange={value =>
+                        setJobConfig(value, `config.process[0].slider.correlated_traits[${i}].negative`)
+                      }
+                      placeholder="eg. person with lowered eyebrows"
+                    />
+                    <div className="flex gap-2">
+                      <SelectInput
+                        label="Mode"
+                        docKey="slider.correlated_traits.mode"
+                        className="flex-1"
+                        value={trait.mode === 'push' ? 'push' : 'hold'}
+                        onChange={value =>
+                          setJobConfig(value, `config.process[0].slider.correlated_traits[${i}].mode`)
+                        }
+                        options={[
+                          { value: 'hold', label: 'Hold' },
+                          { value: 'push', label: 'Push' },
+                        ]}
+                      />
+                      <NumberInput
+                        label="Strength"
+                        docKey="slider.correlated_traits.strength"
+                        className="flex-1"
+                        value={trait.strength ?? 1.0}
+                        onChange={value =>
+                          setJobConfig(
+                            value ?? 1.0,
+                            `config.process[0].slider.correlated_traits[${i}].strength`,
+                          )
+                        }
+                        placeholder="1.0"
+                      />
+                    </div>
+                  </div>
+                ))}
+                <button
+                  type="button"
+                  onClick={() =>
+                    setJobConfig(
+                      [
+                        ...correlatedTraits,
+                        { name: '', positive: '', negative: '', mode: 'hold', strength: 1.0 },
+                      ],
+                      'config.process[0].slider.correlated_traits',
+                    )
+                  }
+                  className="w-full px-4 py-2 bg-gray-700 hover:bg-gray-600 rounded-lg transition-colors text-sm"
+                >
+                  Add Correlated Trait
+                </button>
+              </FormGroup>
             </Card>
           )}
           <Card title="Save">

@@ -9,6 +9,18 @@ from toolkit.prompt_utils import PromptEmbeds, concat_prompt_embeds
 from toolkit.train_tools import get_torch_dtype
 
 
+class CorrelatedTraitConfig:
+    def __init__(self, **kwargs):
+        self.name: str = kwargs.get("name", "")
+        self.positive: str = kwargs.get("positive", "")
+        self.negative: str = kwargs.get("negative", "")
+        # hold: remove the trait's component from the slider direction
+        # push: add a signed offset along the trait direction
+        self.mode: str = kwargs.get("mode", "hold") or "hold"
+        strength = kwargs.get("strength", 1.0)
+        self.strength: float = float(1.0 if strength is None else strength)
+
+
 class ConceptSliderTrainerConfig:
     def __init__(self, **kwargs):
         self.guidance_strength: float = kwargs.get("guidance_strength", 3.0)
@@ -17,6 +29,16 @@ class ConceptSliderTrainerConfig:
         self.negative_prompt: str = kwargs.get("negative_prompt", "")
         self.target_class: str = kwargs.get("target_class", "")
         self.anchor_class: Optional[str] = kwargs.get("anchor_class", None)
+        correlated_traits = kwargs.get("correlated_traits", []) or []
+        if isinstance(correlated_traits, dict):
+            correlated_traits = [correlated_traits]
+        self.correlated_traits = [
+            trait
+            if isinstance(trait, CorrelatedTraitConfig)
+            else CorrelatedTraitConfig(**trait)
+            for trait in correlated_traits
+            if isinstance(trait, (dict, CorrelatedTraitConfig))
+        ]
 
 
 def norm_like_tensor(tensor: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
@@ -51,6 +73,10 @@ class ConceptSliderTrainer(DiffusionTrainer):
         self.target_class_embeds: Optional[PromptEmbeds] = None
         self.anchor_class = self.slider.anchor_class
         self.anchor_class_embeds: Optional[PromptEmbeds] = None
+        self.correlated_traits = self.slider.correlated_traits
+        # list of (CorrelatedTraitConfig, positive_embeds, negative_embeds)
+        self.correlated_trait_embeds = []
+        self._corr_warned = set()
 
     def hook_before_train_loop(self):
         # do this before calling parent as it unloads the text encoder if requested
@@ -93,6 +119,52 @@ class ConceptSliderTrainer(DiffusionTrainer):
                     .detach()
                 )
 
+            self.correlated_trait_embeds = []
+            for trait in self.correlated_traits:
+                label = trait.name or "unnamed"
+                positive_prompt = (trait.positive or "").strip()
+                negative_prompt = (trait.negative or "").strip()
+                if not positive_prompt or not negative_prompt:
+                    self.print(
+                        f"Correlated trait '{label}' is missing a positive or "
+                        f"negative prompt; skipping it."
+                    )
+                    continue
+                if positive_prompt == negative_prompt:
+                    self.print(
+                        f"Correlated trait '{label}' has identical positive and "
+                        f"negative prompts; skipping it."
+                    )
+                    continue
+
+                trait_positive_embeds = (
+                    self.sd.encode_prompt(
+                        [positive_prompt],
+                    )
+                    .to(self.device_torch, dtype=self.sd.torch_dtype)
+                    .detach()
+                )
+                trait_negative_embeds = (
+                    self.sd.encode_prompt(
+                        [negative_prompt],
+                    )
+                    .to(self.device_torch, dtype=self.sd.torch_dtype)
+                    .detach()
+                )
+                self.correlated_trait_embeds.append(
+                    (trait, trait_positive_embeds, trait_negative_embeds)
+                )
+
+            if self.correlated_trait_embeds:
+                names = ", ".join(
+                    trait.name or "unnamed"
+                    for trait, _, _ in self.correlated_trait_embeds
+                )
+                self.print(
+                    f"Using {len(self.correlated_trait_embeds)} correlated trait(s) "
+                    f"for decorrelation: {names}"
+                )
+
         # call parent
         super().hook_before_train_loop()
 
@@ -116,6 +188,27 @@ class ConceptSliderTrainer(DiffusionTrainer):
             was_network_active = self.network.is_active
             self.network.is_active = False
 
+        # Blank Prompt Preservation (BPP). The normal diffusion-loss path is
+        # bypassed for sliders (do_guided_loss=True), so apply it here as an
+        # independent additive term instead of folding it into the /3 average.
+        bpp_on = bool(getattr(self.train_config, 'blank_prompt_preservation', False))
+        bpp_multiplier = float(
+            getattr(self.train_config, 'blank_prompt_preservation_multiplier', 1.0) or 0.0
+        )
+        # A blank anchor_class already preserves the unconditional prompt, so we
+        # reuse its target/prediction instead of paying for another pass.
+        anchor_is_blank = (
+            self.anchor_class is not None
+            and self.anchor_class.strip() == ''
+            and self.anchor_class_embeds is not None
+        )
+        bpp_needs_own_embeds = bpp_on and not anchor_is_blank
+        if bpp_needs_own_embeds and self.cached_blank_embeds is None:
+            raise ValueError(
+                "blank_prompt_preservation is enabled but cached blank embeddings "
+                "are missing. This should not happen; please report it."
+            )
+
         # do out prior preds first
         with torch.no_grad():
             dtype = get_torch_dtype(self.train_config.dtype)
@@ -134,27 +227,38 @@ class ConceptSliderTrainer(DiffusionTrainer):
                 [self.negative_prompt_embeds] * batch_size
             ).to(self.device_torch, dtype=dtype)
 
+            anchor_embeds = None
             if self.anchor_class_embeds is not None:
                 anchor_embeds = concat_prompt_embeds(
                     [self.anchor_class_embeds] * batch_size
                 ).to(self.device_torch, dtype=dtype)
 
-            if self.anchor_class_embeds is not None:
-                # if we have an anchor, do it
-                combo_embeds = concat_prompt_embeds(
-                    [
-                        positive_embeds,
-                        target_class_embeds,
-                        negative_embeds,
-                        anchor_embeds,
-                    ]
-                )
-                num_embeds = 4
-            else:
-                combo_embeds = concat_prompt_embeds(
-                    [positive_embeds, target_class_embeds, negative_embeds]
-                )
-                num_embeds = 3
+            blank_embeds = None
+            if bpp_needs_own_embeds:
+                blank_embeds = concat_prompt_embeds(
+                    [self.cached_blank_embeds] * batch_size
+                ).to(self.device_torch, dtype=dtype)
+
+            trait_embeds = []
+            for trait, trait_positive_embeds, trait_negative_embeds in self.correlated_trait_embeds:
+                trait_positive = concat_prompt_embeds(
+                    [trait_positive_embeds] * batch_size
+                ).to(self.device_torch, dtype=dtype)
+                trait_negative = concat_prompt_embeds(
+                    [trait_negative_embeds] * batch_size
+                ).to(self.device_torch, dtype=dtype)
+                trait_embeds.append((trait, trait_positive, trait_negative))
+
+            combo_embeds_list = [positive_embeds, target_class_embeds, negative_embeds]
+            if anchor_embeds is not None:
+                combo_embeds_list.append(anchor_embeds)
+            if blank_embeds is not None:
+                combo_embeds_list.append(blank_embeds)
+            for _, trait_positive, trait_negative in trait_embeds:
+                combo_embeds_list.append(trait_positive)
+                combo_embeds_list.append(trait_negative)
+            num_embeds = len(combo_embeds_list)
+            combo_embeds = concat_prompt_embeds(combo_embeds_list)
 
             # do them in one batch, VRAM should handle it since we are no grad
             combo_pred = self.sd.predict_noise(
@@ -166,13 +270,30 @@ class ConceptSliderTrainer(DiffusionTrainer):
                 batch=batch,
             )
 
-            if self.anchor_class_embeds is not None:
-                positive_pred, neutral_pred, negative_pred, anchor_target = (
-                    combo_pred.chunk(4, dim=0)
+            combo_pred_chunks = combo_pred.chunk(num_embeds, dim=0)
+            positive_pred, neutral_pred, negative_pred = combo_pred_chunks[:3]
+            chunk_idx = 3
+            anchor_target = None
+            if anchor_embeds is not None:
+                anchor_target = combo_pred_chunks[chunk_idx]
+                chunk_idx += 1
+            blank_target = None
+            if blank_embeds is not None:
+                blank_target = combo_pred_chunks[chunk_idx]
+                chunk_idx += 1
+            if anchor_is_blank:
+                # The blank anchor's target is already the unconditional target.
+                blank_target = anchor_target
+
+            trait_predictions = []
+            for trait, _, _ in trait_embeds:
+                trait_positive_pred = combo_pred_chunks[chunk_idx]
+                chunk_idx += 1
+                trait_negative_pred = combo_pred_chunks[chunk_idx]
+                chunk_idx += 1
+                trait_predictions.append(
+                    (trait, trait_positive_pred, trait_negative_pred)
                 )
-            else:
-                anchor_target = None
-                positive_pred, neutral_pred, negative_pred = combo_pred.chunk(3, dim=0)
 
             # calculate the targets
             guidance_scale = self.slider.guidance_strength
@@ -191,7 +312,99 @@ class ConceptSliderTrainer(DiffusionTrainer):
             # )
 
             positive = (positive_pred - neutral_pred) - (negative_pred - neutral_pred)
-            negative = (negative_pred - neutral_pred) - (positive_pred - neutral_pred)
+            negative = -positive
+
+            # Decorrelate the slider direction from traits that move with it.
+            # This is the training-time equivalent of subtracting a second slider
+            # at inference: hold removes the trait component from the direction,
+            # push adds a signed offset along it.
+            if trait_predictions:
+                direction_norm = (
+                    positive.flatten(1).float().norm(dim=1).clamp_min(1e-6)
+                )
+                for idx, (
+                    trait,
+                    trait_positive_pred,
+                    trait_negative_pred,
+                ) in enumerate(trait_predictions):
+                    name = trait.name or f"trait_{idx}"
+                    before_trait = positive
+                    before_norm = (
+                        before_trait.flatten(1).float().norm(dim=1).clamp_min(1e-6)
+                    )
+                    trait_direction = trait_positive_pred - trait_negative_pred
+                    trait_norm = (
+                        trait_direction.flatten(1).float().norm(dim=1).clamp_min(1e-6)
+                    )
+                    trait_unit = (
+                        trait_direction.float() / trait_norm.view(-1, 1, 1, 1)
+                    ).to(dtype)
+                    projection = (
+                        (positive.float() * trait_unit.float())
+                        .flatten(1)
+                        .sum(dim=1, keepdim=True)
+                    )
+                    current_norm = (
+                        positive.flatten(1).float().norm(dim=1).clamp_min(1e-6)
+                    )
+                    cosine = projection.squeeze(1) / current_norm
+
+                    if str(trait.mode).lower() == "push":
+                        offset = (
+                            float(trait.strength)
+                            * direction_norm.view(-1, 1, 1, 1)
+                            * trait_unit.float()
+                        ).to(dtype)
+                        positive = positive + offset
+                    else:
+                        offset = (
+                            float(trait.strength)
+                            * projection.view(-1, 1, 1, 1)
+                            * trait_unit.float()
+                        ).to(dtype)
+                        positive = positive - offset
+
+                    residual_norm = (
+                        positive.flatten(1).float().norm(dim=1).clamp_min(1e-6)
+                    )
+                    # A near-collinear trait plus a full hold can remove almost
+                    # the whole slider direction. Keep the previous direction for
+                    # those batch items instead of training on a degenerate target.
+                    too_small = residual_norm < 0.05 * before_norm
+                    if bool(too_small.any().item()):
+                        positive = torch.where(
+                            too_small.view(-1, 1, 1, 1),
+                            before_trait,
+                            positive,
+                        )
+                        residual_norm = (
+                            positive.flatten(1).float().norm(dim=1).clamp_min(1e-6)
+                        )
+                        warned = getattr(self, "_corr_warned", None)
+                        if warned is None:
+                            warned = set()
+                            self._corr_warned = warned
+                        if name not in warned:
+                            warned.add(name)
+                            self.print(
+                                f"Correlated trait '{name}' is nearly collinear with "
+                                f"the slider direction; decorrelation was skipped for "
+                                f"the steps where it would remove almost all of it."
+                            )
+
+                    residual = (
+                        (positive.float() * trait_unit.float())
+                        .flatten(1)
+                        .sum(dim=1, keepdim=True)
+                    ).squeeze(1) / residual_norm
+
+                    self.additional_logs[f"slider/corr/{name}"] = float(
+                        cosine.mean().item()
+                    )
+                    self.additional_logs[f"slider/corr_left/{name}"] = float(
+                        residual.mean().item()
+                    )
+                negative = -positive
 
             enhance_positive_target = neutral_pred + guidance_scale * positive
             enhance_negative_target = neutral_pred + guidance_scale * negative
@@ -219,18 +432,48 @@ class ConceptSliderTrainer(DiffusionTrainer):
             if self.network is not None:
                 self.network.is_active = was_network_active
 
-            if self.anchor_class_embeds is not None:
-                # do a grad inference with our target prompt
-                embeds = concat_prompt_embeds([target_class_embeds, anchor_embeds]).to(
-                    self.device_torch, dtype=dtype
-                )
+            # Build the LoRA-active pass. Reuse the anchor prediction as the
+            # blank prediction when the anchor is blank, so the common case does
+            # not add an extra forward pass.
+            pred_embeds_list = [target_class_embeds]
+            if anchor_embeds is not None:
+                pred_embeds_list.append(anchor_embeds)
+            if blank_embeds is not None:
+                pred_embeds_list.append(blank_embeds)
+            num_pred_embeds = len(pred_embeds_list)
+            embeds = concat_prompt_embeds(pred_embeds_list).to(
+                self.device_torch, dtype=dtype
+            )
 
-                noisy_latents = torch.cat([noisy_latents, noisy_latents], dim=0).to(
-                    self.device_torch, dtype=dtype
-                )
-                timesteps = torch.cat([timesteps, timesteps], dim=0)
-            else:
-                embeds = target_class_embeds.to(self.device_torch, dtype=dtype)
+            noisy_latents = torch.cat([noisy_latents] * num_pred_embeds, dim=0).to(
+                self.device_torch, dtype=dtype
+            )
+            timesteps = torch.cat([timesteps] * num_pred_embeds, dim=0)
+
+        def split_pred(pred):
+            chunks = pred.chunk(num_pred_embeds, dim=0)
+            class_pred = chunks[0]
+            idx = 1
+            anchor_pred = None
+            if anchor_embeds is not None:
+                anchor_pred = chunks[idx]
+                idx += 1
+            blank_pred = None
+            if blank_embeds is not None:
+                blank_pred = chunks[idx]
+                idx += 1
+            if anchor_is_blank:
+                blank_pred = anchor_pred
+            return class_pred, anchor_pred, blank_pred
+
+        def bpp_term(blank_pred):
+            if not bpp_on:
+                return torch.zeros((), device=self.device_torch, dtype=dtype)
+            return torch.nn.functional.mse_loss(blank_pred, blank_target) * bpp_multiplier
+
+        slider_terms = []
+        anchor_terms = []
+        bpp_terms = []
 
         # do positive first
         self.network.set_multiplier(1.0)
@@ -243,11 +486,7 @@ class ConceptSliderTrainer(DiffusionTrainer):
             batch=batch,
         )
 
-        if self.anchor_class_embeds is not None:
-            class_pred, anchor_pred = pred.chunk(2, dim=0)
-        else:
-            class_pred = pred
-            anchor_pred = None
+        class_pred, anchor_pred, blank_pred = split_pred(pred)
 
         # enhance positive loss
         enhance_loss = torch.nn.functional.mse_loss(class_pred, enhance_positive_target)
@@ -261,8 +500,16 @@ class ConceptSliderTrainer(DiffusionTrainer):
 
         anchor_loss = anchor_loss * self.slider.anchor_strength
 
+        bpp_loss = bpp_term(blank_pred)
+
+        slider_terms.append(((enhance_loss + erase_loss) / 2.0).detach())
+        if anchor_target is not None:
+            anchor_terms.append(anchor_loss.detach())
+        if bpp_on:
+            bpp_terms.append(bpp_loss.detach())
+
         # send backward now because gradient checkpointing needs network polarity intact
-        total_pos_loss = (enhance_loss + erase_loss + anchor_loss) / 3.0
+        total_pos_loss = (enhance_loss + erase_loss + anchor_loss) / 3.0 + bpp_loss
         total_pos_loss.backward()
         total_pos_loss = total_pos_loss.detach()
 
@@ -277,11 +524,7 @@ class ConceptSliderTrainer(DiffusionTrainer):
             batch=batch,
         )
 
-        if self.anchor_class_embeds is not None:
-            class_pred, anchor_pred = pred.chunk(2, dim=0)
-        else:
-            class_pred = pred
-            anchor_pred = None
+        class_pred, anchor_pred, blank_pred = split_pred(pred)
 
         # enhance negative loss
         enhance_loss = torch.nn.functional.mse_loss(class_pred, enhance_negative_target)
@@ -292,13 +535,36 @@ class ConceptSliderTrainer(DiffusionTrainer):
         else:
             anchor_loss = torch.nn.functional.mse_loss(anchor_pred, anchor_target)
         anchor_loss = anchor_loss * self.slider.anchor_strength
-        total_neg_loss = (enhance_loss + erase_loss + anchor_loss) / 3.0
+
+        bpp_loss = bpp_term(blank_pred)
+
+        slider_terms.append(((enhance_loss + erase_loss) / 2.0).detach())
+        if anchor_target is not None:
+            anchor_terms.append(anchor_loss.detach())
+        if bpp_on:
+            bpp_terms.append(bpp_loss.detach())
+
+        total_neg_loss = (enhance_loss + erase_loss + anchor_loss) / 3.0 + bpp_loss
         total_neg_loss.backward()
         total_neg_loss = total_neg_loss.detach()
 
         self.network.set_multiplier(1.0)
 
         total_loss = (total_pos_loss + total_neg_loss) / 2.0
+
+        # log the components separately so the loss graph can show the
+        # decomposition instead of one blended curve
+        self.additional_logs['loss/slider'] = float(
+            torch.stack(slider_terms).mean().item()
+        )
+        if anchor_terms:
+            self.additional_logs['loss/anchor'] = float(
+                torch.stack(anchor_terms).mean().item()
+            )
+        if bpp_terms:
+            self.additional_logs['loss/preservation'] = float(
+                torch.stack(bpp_terms).mean().item()
+            )
 
         # add a grad so backward works right
         total_loss.requires_grad_(True)
