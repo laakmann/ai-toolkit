@@ -62,9 +62,26 @@ u = d_trait / ||d_trait||
 d_slider = d_slider − strength * (d_slider · u) * u
 ```
 
-`mode: hold` does the subtraction; `mode: push` adds `strength * ||d_slider|| * u` instead. `strength: 1` removes the coupled component, `0.5` removes half, greater than 1 over-removes and pushes the trait the other way, and a negative value amplifies it. The `slider/corr/<name>` and `slider/corr_left/<name>` logs show the cosine before and after, so you can see whether the trait was coupled and whether the term worked.
+`mode: hold` does the subtraction; `mode: push` adds `strength * ||d_slider|| * u` instead. `strength: 1` removes the coupled component, `0.5` removes half, greater than 1 over-removes and pushes the trait the other way, and a negative value amplifies it.
 
-This costs one extra frozen prediction per prompt in the pair, not an extra LoRA pass, and it does not dilute the slider loss the way an anchor does. It is still a linear, per-timestep approximation: if the two directions are nearly collinear, removing the trait also removes most of the slider. The trainer skips the decorrelation for that batch item rather than training on a degenerate target, but that is a signal that the base model does not separate the traits. A text slider cannot create separation from nothing.
+### Reading the logs
+
+The decorrelation adds two diagnostic series per trait. They are cosines, not losses; they do not train anything by themselves.
+
+| series | what it is | how to read it |
+| --- | --- | --- |
+| `slider/corr/<name>` | Cosine between the slider direction and the trait direction **before** decorrelation. | Near `0` means the slider barely moves the trait at that step. `0.1–0.3` is weak but real coupling. Above `0.5` is strong. Near `±1` means the directions are nearly collinear and the guard may skip. The sign is the orientation of the trait pair; in `hold` mode it does not matter. |
+| `slider/corr_left/<name>` | Cosine between the corrected slider direction and the trait direction **after** decorrelation. | For `hold` at `strength: 1`, near `0` is the goal. Close to the `corr` value means the correction did not apply. Negative means you over-removed and are now pushing the trait the other way. In `push` mode the sign shows which way the push ended up. |
+
+Both are averaged over the batch and sampled at the logging interval, so read the trend rather than a single point. A `corr` near zero is not a failure; it means there was nothing to remove at that step. If `corr_left` stays far from zero while `corr` is large, check that `strength` is not zero and that the two trait prompts actually differ.
+
+The slider also logs `loss/slider`, `loss/anchor`, and `loss/preservation`. These are component diagnostics, not a strict sum: the components use different denominators, and `loss/loss` is the total. Use them to see which part is moving, not to reconstruct the total exactly.
+
+### Cost
+
+Text encoding is once per trait at startup. Each step adds two frozen UNet predictions per trait, batched with the existing frozen pass; there is no extra LoRA pass, no extra backward, and the projection math is negligible. The frozen rows are the cost to watch: a few traits is a small fraction of step time and VRAM, but the frozen batch grows linearly with the trait count. Keep the list short, and lower the batch size if VRAM is tight.
+
+The decorrelation is still a linear, per-timestep approximation: if the two directions are nearly collinear, removing the trait also removes most of the slider. The trainer skips the decorrelation for that batch item rather than training on a degenerate target, but that is a signal that the base model does not separate the traits. A text slider cannot create separation from nothing.
 
 ## Blank Prompt Preservation
 
