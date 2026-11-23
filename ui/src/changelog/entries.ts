@@ -18,7 +18,7 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
     date: '2026-11-23',
     kind: 'feature',
     area: 'training',
-    commits: [],
+    commits: ['a9586e3e'],
     configKeys: [
       'train.blank_prompt_preservation',
       'train.blank_prompt_preservation_multiplier',
@@ -46,7 +46,7 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
     date: '2026-11-23',
     kind: 'feature',
     area: 'training',
-    commits: [],
+    commits: ['a9586e3e'],
     configKeys: [
       'slider.correlated_traits',
       'slider.correlated_traits.mode',

@@ -5,12 +5,13 @@ import type { ChangelogCommit, ChangelogRange } from './types';
 export const CHANGELOG_BASE: ChangelogRange = {
   baseCommit: "4a7f28532ed6fe81d9f8c00718878bb3b8739015",
   baseVersion: "0.13.42",
-  headCommit: "6a7ca6c5d299ec0242abdb5e1090ebd12cede930",
+  headCommit: "a9586e3ecd9fbb92d1ccd7e920db6bb4d24a6d6b",
   branch: "test",
   generatedAt: "2026-11-23",
 };
 
 export const CHANGELOG_COMMITS: ChangelogCommit[] = [
+  { hash: "a9586e3ecd9fbb92d1ccd7e920db6bb4d24a6d6b", shortHash: "a9586e3e", date: "2026-11-23", type: "feat", scope: "slider", subject: "add correlated-trait decorrelation and wire up BPP" },
   { hash: "6a7ca6c5d299ec0242abdb5e1090ebd12cede930", shortHash: "6a7ca6c5", date: "2026-11-21", type: "chore", scope: "changelog", subject: "note bulk queue clearing during a run" },
   { hash: "290199c0a032f546c16d57e2e3de671773c0c344", shortHash: "290199c0", date: "2026-11-21", type: "fix", scope: "evaluate", subject: "clear pending queue items while a run is active" },
   { hash: "1c4f42683eaac56abf7723e98fbf1e5bde7ff110", shortHash: "1c4f4268", date: "2026-11-21", type: "chore", scope: "evaluate", subject: "remove unused icon import" },
