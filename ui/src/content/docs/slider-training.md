@@ -77,6 +77,24 @@ Both are averaged over the batch and sampled at the logging interval, so read th
 
 The slider also logs `loss/slider`, `loss/anchor`, and `loss/preservation`. These are component diagnostics, not a strict sum: the components use different denominators, and `loss/loss` is the total. Use them to see which part is moving, not to reconstruct the total exactly.
 
+### When strength > 1 is a symptom
+
+There is no scale mismatch between the slider direction and the guards. `strength` is dimensionless, the trait direction is normalized, and `strength: 1` removes the full projection of the slider direction onto the trait direction. A trait with a small norm or a small cosine is exactly the case where `1` is a small, safe correction.
+
+If you need a much larger value, it is usually a measurement problem rather than a different scale:
+
+- The trait direction is a proxy: it is measured at the trait prompts, while the coupling lives in the slider direction at `target_class`. Different context, timesteps, or nonlinear coupling makes the projection underestimate.
+- The LoRA's learned trait component is not the base model's `d_trait` — dataset confounding, a different subspace, or LoRA amplification can make it larger.
+- The visible drift is not in the slider direction at all: the neutral, pose, composition, or a dataset artifact is changing instead.
+- The correction is diluted by the anchor term or the target rescaling, or the LoRA's response is nonlinear.
+
+Two checks decide which one it is:
+
+- `corr` small, `corr_left` near zero at `strength: 1`, but samples still drift → the drift is not the direction you measured. Raising `strength` will not fix it.
+- `corr_left` still large at `strength: 1` → the direction measurement is off or the coupling is nonlinear.
+
+`push` is a different scale: there `strength: 1` is a push with the same magnitude as the slider direction, not a projection multiplier.
+
 ### Cost
 
 Text encoding is once per trait at startup. Each step adds two frozen UNet predictions per trait, batched with the existing frozen pass; there is no extra LoRA pass, no extra backward, and the projection math is negligible. The frozen rows are the cost to watch: a few traits is a small fraction of step time and VRAM, but the frozen batch grows linearly with the trait count. Keep the list short, and lower the batch size if VRAM is tight.
