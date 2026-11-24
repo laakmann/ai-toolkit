@@ -23,6 +23,7 @@ from extensions_built_in.concept_slider.ConceptSliderTrainer import (
     slice_prompt_embeds,
 )
 from toolkit.prompt_utils import PromptEmbeds, concat_prompt_embeds
+from toolkit.advanced_prompt_embeds import AdvancedPromptEmbeds
 
 LATENT_SHAPE = (4, 8, 8)
 EMBED_DIM = LATENT_SHAPE[0] * LATENT_SHAPE[1] * LATENT_SHAPE[2]
@@ -56,10 +57,18 @@ class FakeSD:
         timestep=None,
         **kwargs,
     ):
-        rows = conditional_embeddings.text_embeds.shape[0]
-        # The fake model returns the prompt embedding itself, reshaped to a
-        # latent. That makes the prompt directions exactly controllable.
-        out = conditional_embeddings.text_embeds[:, 0, :].view(rows, *LATENT_SHAPE)
+        text = conditional_embeddings.text_embeds
+        if isinstance(text, (list, tuple)):
+            # AdvancedPromptEmbeds-style: one 2D tensor per prompt row.
+            rows = len(text)
+            out = torch.stack(
+                [t.reshape(-1)[:EMBED_DIM] for t in text], dim=0
+            ).view(rows, *LATENT_SHAPE)
+        else:
+            rows = text.shape[0]
+            # The fake model returns the prompt embedding itself, reshaped to a
+            # latent. That makes the prompt directions exactly controllable.
+            out = text[:, 0, :].view(rows, *LATENT_SHAPE)
         if self.unet.training:
             self.training_calls += 1
             return out + self.param
@@ -87,6 +96,11 @@ def vector(*values):
 
 def embeds(vec):
     return PromptEmbeds(vec.view(1, 1, EMBED_DIM))
+
+
+def advanced_embeds(vec):
+    # AdvancedPromptEmbeds stores one 2D tensor per prompt row.
+    return AdvancedPromptEmbeds(text_embeds=[vec.view(1, EMBED_DIM)])
 
 
 def make_trainer(
@@ -364,13 +378,49 @@ def test_slice_prompt_embeds_preserves_global_padding():
     long = PromptEmbeds(torch.zeros(1, 3, EMBED_DIM))
     combo = concat_prompt_embeds([short, long])
     assert combo.text_embeds.shape[1] == 3
-    first = slice_prompt_embeds(combo, 0, 1)
+    first = slice_prompt_embeds(combo, 0, 1, 2)
     # A chunk must keep the global padding, not re-pad to its own max.
     assert first.text_embeds.shape[1] == 3, first.text_embeds.shape
     assert torch.equal(first.text_embeds, combo.text_embeds[0:1])
-    second = slice_prompt_embeds(combo, 1, 2)
+    second = slice_prompt_embeds(combo, 1, 2, 2)
     assert torch.equal(second.text_embeds, combo.text_embeds[1:2])
     print("  PASS test_slice_prompt_embeds_preserves_global_padding")
+
+
+def test_slice_prompt_embeds_handles_advanced_prompt_embeds():
+    first = advanced_embeds(vector((0, 1.0)))
+    second = advanced_embeds(vector())
+    combo = concat_prompt_embeds([first, second])
+    assert len(combo.text_embeds) == 2
+    sliced = slice_prompt_embeds(combo, 0, 1, 2)
+    assert sliced is not None
+    assert len(sliced.text_embeds) == 1
+    assert torch.equal(sliced.text_embeds[0], combo.text_embeds[0])
+    # frozen keys survive the slice
+    assert list(sliced.frozen_dtype_keys) == list(combo.frozen_dtype_keys)
+    print("  PASS test_slice_prompt_embeds_handles_advanced_prompt_embeds")
+
+
+def test_advanced_prompt_embeds_works_chunked_and_unchunked():
+    for chunk in (None, 1):
+        trainer = make_trainer("eyebrows", frozen_chunk_groups=chunk)
+        trainer.positive_prompt_embeds = advanced_embeds(vector((0, 1.0)))
+        trainer.target_class_embeds = advanced_embeds(vector())
+        trainer.negative_prompt_embeds = advanced_embeds(vector())
+        trait_config = trainer.correlated_trait_embeds[0][0]
+        trainer.correlated_trait_embeds = [
+            (
+                trait_config,
+                advanced_embeds(vector((0, 1.0), (1, 1.0))),
+                advanced_embeds(vector()),
+            )
+        ]
+        run_loss(trainer)
+        before = trainer.additional_logs["slider/corr/eyebrows"]
+        after = trainer.additional_logs["slider/corr_left/eyebrows"]
+        assert abs(before - 1 / math.sqrt(2)) < 1e-5, (chunk, before)
+        assert abs(after) < 1e-5, (chunk, after)
+    print("  PASS test_advanced_prompt_embeds_works_chunked_and_unchunked")
 
 
 if __name__ == "__main__":
@@ -394,4 +444,6 @@ if __name__ == "__main__":
     test_chunking_larger_than_prompts_is_one_call()
     test_config_parses_frozen_chunk_groups()
     test_slice_prompt_embeds_preserves_global_padding()
+    test_slice_prompt_embeds_handles_advanced_prompt_embeds()
+    test_advanced_prompt_embeds_works_chunked_and_unchunked()
     print("All slider decorrelation tests passed.")

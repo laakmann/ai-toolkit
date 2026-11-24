@@ -1,9 +1,11 @@
+import copy
 from collections import OrderedDict
 from typing import Optional
 
 import torch
 
 from extensions_built_in.sd_trainer.DiffusionTrainer import DiffusionTrainer
+from toolkit.advanced_prompt_embeds import AdvancedPromptEmbeds
 from toolkit.data_transfer_object.data_loader import DataLoaderBatchDTO
 from toolkit.prompt_utils import PromptEmbeds, concat_prompt_embeds
 from toolkit.train_tools import get_torch_dtype
@@ -79,29 +81,56 @@ def norm_like_tensor(tensor: torch.Tensor, target: torch.Tensor) -> torch.Tensor
 
 
 def slice_prompt_embeds(
-    prompt_embeds: PromptEmbeds, begin: int, end: int
-) -> PromptEmbeds:
-    """Return rows ``[begin:end]`` of an already-concatenated PromptEmbeds.
+    prompt_embeds, begin: int, end: int, total_rows: int
+):
+    """Return rows ``[begin:end]`` of an already-concatenated prompt embeds.
 
-    Slicing one global concatenation keeps the padding identical to the
-    unchunked path, which matters for text encoders that pad to a batch max.
+    Slicing one global concatenation keeps padding identical to the unchunked
+    path. Returns ``None`` when the container layout is not known well enough to
+    slice by prompt row, so the caller can fall back to a single full call.
     """
-    text = prompt_embeds.text_embeds
-    if isinstance(text, (list, tuple)):
-        text = [t[begin:end] for t in text]
-    else:
-        text = text[begin:end]
-    pooled = prompt_embeds.pooled_embeds
-    if pooled is not None:
-        pooled = pooled[begin:end]
-    mask = prompt_embeds.attention_mask
-    if isinstance(mask, (list, tuple)):
-        mask = [m[begin:end] for m in mask]
-    elif mask is not None:
-        mask = mask[begin:end]
-    sliced = PromptEmbeds([text, pooled])
-    sliced.attention_mask = mask
-    return sliced
+    if isinstance(prompt_embeds, AdvancedPromptEmbeds):
+        # One tensor per prompt row under each key; there is no padding to keep.
+        sliced = AdvancedPromptEmbeds()
+        sliced.frozen_dtype_keys = list(prompt_embeds.frozen_dtype_keys)
+        for key in prompt_embeds.keys():
+            values = prompt_embeds[key]
+            if not isinstance(values, list):
+                return None
+            sliced.set(key, list(values[begin:end]))
+        return sliced
+
+    if isinstance(prompt_embeds, PromptEmbeds):
+        text = prompt_embeds.text_embeds
+        mask = prompt_embeds.attention_mask
+        if isinstance(text, (list, tuple)) or isinstance(mask, (list, tuple)):
+            # Multi-encoder layouts store one tensor per prompt, not per row.
+            return None
+        pooled = prompt_embeds.pooled_embeds
+        sliced = PromptEmbeds(
+            [text[begin:end], None if pooled is None else pooled[begin:end]]
+        )
+        sliced.attention_mask = None if mask is None else mask[begin:end]
+        return sliced
+
+    # Unknown container: shallow copy it and slice attributes that look like
+    # prompt rows (AnimaPromptEmbeds and similar fixed-layout classes).
+    try:
+        sliced = copy.copy(prompt_embeds)
+        for name, value in vars(prompt_embeds).items():
+            if name.startswith("__"):
+                continue
+            if isinstance(value, torch.Tensor) and value.shape[0] == total_rows:
+                setattr(sliced, name, value[begin:end])
+            elif (
+                isinstance(value, (list, tuple))
+                and len(value) == total_rows
+                and all(isinstance(item, torch.Tensor) for item in value)
+            ):
+                setattr(sliced, name, [item[begin:end] for item in value])
+        return sliced
+    except Exception:
+        return None
 
 
 def solve_decorrelation_strength(
@@ -375,23 +404,44 @@ class ConceptSliderTrainer(DiffusionTrainer):
             chunk_groups = getattr(self.slider, "frozen_chunk_groups", None)
             if not chunk_groups or chunk_groups >= num_embeds:
                 chunk_groups = num_embeds
-            combo_preds = []
+            total_rows = num_embeds * batch_size
+            chunk_plan = []
             for start in range(0, num_embeds, chunk_groups):
                 rows = min(chunk_groups, num_embeds - start)
-                begin = start * batch_size
-                end = begin + rows * batch_size
-                combo_preds.append(
-                    self.sd.predict_noise(
-                        latents=torch.cat([noisy_latents] * rows, dim=0),
-                        conditional_embeddings=slice_prompt_embeds(
-                            combo_embeds, begin, end
-                        ),
-                        timestep=torch.cat([timesteps] * rows, dim=0),
-                        guidance_scale=1.0,
-                        guidance_embedding_scale=1.0,
-                        batch=batch,
-                    )
+                if rows == num_embeds:
+                    # Unchanged path: pass the full embeds straight through.
+                    chunk_plan.append((combo_embeds, rows))
+                    continue
+                chunk_embeds = slice_prompt_embeds(
+                    combo_embeds,
+                    start * batch_size,
+                    (start + rows) * batch_size,
+                    total_rows,
                 )
+                if chunk_embeds is None:
+                    # This model's prompt-embedding layout cannot be sliced by
+                    # prompt row; keep the old single call rather than guess.
+                    if not getattr(self, "_frozen_chunk_warned", False):
+                        self._frozen_chunk_warned = True
+                        self.print(
+                            "Frozen prompt chunking is not supported for this "
+                            "model's prompt-embedding layout; running one full "
+                            "frozen pass."
+                        )
+                    chunk_plan = [(combo_embeds, num_embeds)]
+                    break
+                chunk_plan.append((chunk_embeds, rows))
+            combo_preds = [
+                self.sd.predict_noise(
+                    latents=torch.cat([noisy_latents] * rows, dim=0),
+                    conditional_embeddings=chunk_embeds,
+                    timestep=torch.cat([timesteps] * rows, dim=0),
+                    guidance_scale=1.0,
+                    guidance_embedding_scale=1.0,
+                    batch=batch,
+                )
+                for chunk_embeds, rows in chunk_plan
+            ]
             combo_pred = (
                 combo_preds[0]
                 if len(combo_preds) == 1
