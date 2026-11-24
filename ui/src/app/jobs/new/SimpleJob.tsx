@@ -826,6 +826,36 @@ export default function SimpleJob({
                   </div>
                 </div>
               </div>
+              <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <SelectInput
+                  label="Decorrelation"
+                  docKey="slider.decorrelation_mode"
+                  value={jobConfig.config.process[0].slider?.decorrelation_mode ?? 'auto'}
+                  onChange={value =>
+                    setJobConfig(value, 'config.process[0].slider.decorrelation_mode')
+                  }
+                  options={[
+                    { value: 'auto', label: 'Auto (recommended)' },
+                    { value: 'joint', label: 'Joint' },
+                    { value: 'iterative', label: 'Iterative' },
+                    { value: 'sequential', label: 'Sequential (legacy)' },
+                  ]}
+                />
+                <div>
+                  <Checkbox
+                    label="Auto-order traits"
+                    docKey="slider.decorrelation_auto_order"
+                    checked={jobConfig.config.process[0].slider?.decorrelation_auto_order ?? true}
+                    onChange={value =>
+                      setJobConfig(value, 'config.process[0].slider.decorrelation_auto_order')
+                    }
+                  />
+                  <div className="text-xs text-gray-500 pt-1">
+                    Sort by measured coupling. Affects Iterative only; Sequential always uses list order and Joint
+                    ignores it.
+                  </div>
+                </div>
+              </div>
               <FormGroup label="Correlated Traits" docKey="slider.correlated_traits" className="pt-6">
                 <div className="text-xs text-gray-500">
                   Optional prompt pairs for traits that move with the slider. <strong>Hold</strong> removes the
@@ -835,8 +865,9 @@ export default function SimpleJob({
                   removed). Target Correlation takes precedence when both are set.
                 </div>
                 <div className="text-xs text-gray-500 pt-1">
-                  Traits are applied in order, and each hold is projected out of the already-corrected direction, so
-                  the order matters when traits are correlated. Put the most strongly coupled trait first.
+                  Auto picks Joint for full holds and Iterative otherwise. Joint removes the whole span in one solve,
+                  so order does not matter; Iterative sorts by measured coupling. Sequential is the original one-pass
+                  loop and is the only mode where the list order is used directly.
                 </div>
                 {correlatedTraits.map((trait, i) => (
                   <div key={i} className="rounded border border-gray-800 bg-gray-950/40 p-2">

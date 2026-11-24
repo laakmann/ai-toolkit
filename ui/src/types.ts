@@ -402,6 +402,10 @@ export interface SliderConfig {
   frozen_chunk_groups?: number | null;
   /** Let each dataset's `slider_traits` select which traits apply. Off by default. */
   per_dataset_traits?: boolean;
+  /** How correlated traits are removed: auto, sequential, iterative, or joint. */
+  decorrelation_mode?: 'auto' | 'sequential' | 'iterative' | 'joint';
+  /** Sort iterative corrections by measured coupling instead of list order. */
+  decorrelation_auto_order?: boolean;
   correlated_traits?: CorrelatedTraitConfig[];
 }
 

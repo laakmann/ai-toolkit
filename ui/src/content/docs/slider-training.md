@@ -64,18 +64,18 @@ d_slider = d_slider − strength * (d_slider · u) * u
 
 `mode: hold` does the subtraction; `mode: push` adds `strength * ||d_slider|| * u` instead. `strength: 1` removes the coupled component, `0.5` removes half, greater than 1 over-removes and pushes the trait the other way, and a negative value amplifies it.
 
-### Order matters
+### Order and overlap
 
-Traits are applied in list order, and each one is projected out of the **already-corrected** direction:
+The one-pass loop applies traits in list order, each projected out of the **already-corrected** direction. If the trait directions are not orthogonal — which is the case when the traits correlate with each other, not just with the slider — the result depends on which runs first. The trait applied last is removed most completely, and an earlier trait is re-contaminated by every later correction. For anti-correlated traits the later hold can even *restore* part of the earlier one.
 
-```
-d1 = d_slider − s1 * (d_slider · u1) * u1
-d2 = d1      − s2 * (d1      · u2) * u2
-```
+`slider.decorrelation_mode` removes that problem:
 
-If `u1` and `u2` are orthogonal the order is irrelevant. If they are not — which is the case for traits that are correlated with each other, not just with the slider — the result depends on which runs first. The trait applied last is removed most completely, and `slider/corr_left` for a trait is measured immediately after its own correction, not at the end of the chain, so `corr_left` for the first trait looks clean even when a later trait changes the result. In `push` mode the order also changes the magnitude, because each push moves the norm the next projection is divided by.
+- `auto` (default) uses `joint` when every trait is a full hold, and `iterative` otherwise.
+- `joint` removes the whole span of trait directions in one solve, so order is irrelevant and positive or negative overlap is handled once.
+- `iterative` repeats the correction until the targets settle, and sorts by measured coupling.
+- `sequential` is the original one-pass loop in list order, for reproducing older runs.
 
-Practical rule: put the trait most strongly coupled to the slider first, then the rest in decreasing coupling. Reorder with the arrows on each row.
+With `auto` you do not need to order traits by hand. If you deliberately use `sequential`, put the most strongly coupled trait first. See [Decorrelation modes](/docs?a=decorrelation) for the diagnostics and the full comparison.
 
 ### Per-dataset traits
 

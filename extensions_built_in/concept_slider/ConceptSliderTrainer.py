@@ -1,5 +1,6 @@
 import copy
 from collections import OrderedDict
+from dataclasses import dataclass, field
 from typing import Optional
 
 import torch
@@ -9,6 +10,16 @@ from toolkit.advanced_prompt_embeds import AdvancedPromptEmbeds
 from toolkit.data_transfer_object.data_loader import DataLoaderBatchDTO
 from toolkit.prompt_utils import PromptEmbeds, concat_prompt_embeds
 from toolkit.train_tools import get_torch_dtype
+
+
+# Decorrelation solver modes. `auto` resolves at startup to `joint` for full
+# holds and `iterative` otherwise.
+DECORR_MODES = ("auto", "sequential", "iterative", "joint")
+DECORR_MAX_PASSES = 24
+DECORR_TOLERANCE = 0.005
+DECORR_RANK_TOL = 1e-3
+DECORR_MIN_RESIDUAL = 0.05
+DECORR_CALIBRATION_STEPS = 8
 
 
 class CorrelatedTraitConfig:
@@ -71,6 +82,15 @@ class ConceptSliderTrainerConfig:
         # every sample, as before.
         self.per_dataset_traits: bool = bool(
             kwargs.get("per_dataset_traits", False)
+        )
+        # How correlated traits are removed. `auto` picks the best solver for
+        # the configured holds; `sequential` is the original one-pass loop.
+        mode = str(kwargs.get("decorrelation_mode", "auto") or "auto").lower()
+        self.decorrelation_mode: str = mode if mode in DECORR_MODES else "auto"
+        # Sort iterative corrections by measured coupling instead of list order.
+        # `sequential` always uses list order; `joint` ignores order entirely.
+        self.decorrelation_auto_order: bool = bool(
+            kwargs.get("decorrelation_auto_order", True)
         )
 
 
@@ -139,17 +159,20 @@ def slice_prompt_embeds(
         return None
 
 
-def solve_decorrelation_strength(
+def solve_decorrelation_strength_tensor(
     cosine: torch.Tensor,
-    target: float,
+    target,
     mode: str,
     strength_range=None,
 ) -> torch.Tensor:
     """Solve for the per-item strength that gives a target residual cosine.
 
     ``cosine`` is the signed cosine between the slider direction and the trait
-    direction before correction, one value per batch item. The residual cosine
-    is an analytic function of the strength:
+    direction before correction, one value per batch item. ``target`` may be a
+    scalar or a tensor broadcastable to ``cosine``; the latter is what lets the
+    iterative solver hit a per-item target derived from a fixed strength.
+
+    The residual cosine is an analytic function of the strength:
 
         hold: corr(s) = r * (1 - s) / sqrt(1 - r^2 * (2s - s^2))
         push: corr(s) = (r + s) / sqrt(1 + 2 * r * s + s^2)
@@ -159,18 +182,22 @@ def solve_decorrelation_strength(
     bounds the result; when it is None a conservative default is used per mode.
     """
     r = cosine.float()
-    t = float(target)
+    if isinstance(target, torch.Tensor):
+        t = target.float().to(r.device)
+        if t.shape != r.shape:
+            t = t.expand_as(r)
+    else:
+        t = torch.full_like(r, float(target))
     is_push = str(mode).lower() == "push"
     eps = 1e-6
     zero = torch.zeros_like(r)
 
     # A target of +/-1 is fully coupled or fully inverted; neither is a useful
     # residual to solve for, so leave the direction alone.
-    if abs(t) >= 1.0 - eps:
-        return zero
+    valid = t.abs() < 1.0 - eps
 
     # sqrt((1 - r^2) / (1 - t^2)), guarded against round-off outside [0, 1].
-    factor = ((1.0 - r * r).clamp_min(0.0) / max(1.0 - t * t, eps)).sqrt()
+    factor = ((1.0 - r * r).clamp_min(0.0) / (1.0 - t * t).clamp_min(eps)).sqrt()
 
     if is_push:
         strength = -r + t * factor
@@ -180,14 +207,476 @@ def solve_decorrelation_strength(
         # If the coupling is already at or below a same-signed target, there is
         # nothing to remove. Do not amplify it into an overshoot.
         same_sign = (r * t) >= 0
-        already_within = same_sign & (r.abs() <= abs(t) + eps)
+        already_within = same_sign & (r.abs() <= t.abs() + eps)
         strength = torch.where(already_within, zero, strength)
 
+    strength = torch.where(valid, strength, zero)
     if strength_range is None:
         low, high = (-2.0, 2.0) if is_push else (0.0, 2.0)
     else:
         low, high = strength_range
     return strength.clamp(min=float(low), max=float(high))
+
+
+def solve_decorrelation_strength(
+    cosine: torch.Tensor,
+    target: float,
+    mode: str,
+    strength_range=None,
+) -> torch.Tensor:
+    """Scalar-target wrapper kept for callers and tests."""
+    return solve_decorrelation_strength_tensor(
+        cosine, target, mode, strength_range
+    )
+
+
+def corr_after_hold(r: torch.Tensor, strength: float) -> torch.Tensor:
+    """Residual cosine after one hold with a fixed strength.
+
+    This is the forward form of :func:`solve_decorrelation_strength`. Turning a
+    fixed strength into a target once is what stops a repeated pass from
+    compounding ``strength: 0.5`` into full removal.
+    """
+    s = float(strength)
+    r = r.float().clamp(-1.0, 1.0)
+    denom = (1.0 - r * r * (2.0 * s - s * s)).clamp_min(1e-12).sqrt()
+    return (r * (1.0 - s) / denom).clamp(-1.0, 1.0)
+
+
+def is_exact_hold(spec) -> bool:
+    """True when a hold removes the whole projection (strength 1 / target 0)."""
+    target = getattr(spec, "target_correlation", None)
+    if target is not None:
+        return abs(float(target)) <= 1e-6
+    return abs(float(getattr(spec, "strength", 1.0)) - 1.0) <= 1e-6
+
+
+def _masked_mean_value(values: torch.Tensor, mask) -> Optional[float]:
+    if values.numel() == 0:
+        return None
+    if mask is None:
+        return float(values.mean().item())
+    if not bool(mask.any().item()):
+        return None
+    return float(values[mask].mean().item())
+
+
+@dataclass
+class DecorrelationResult:
+    direction: torch.Tensor
+    solver: str
+    corr_raw: dict = field(default_factory=dict)
+    corr_final: dict = field(default_factory=dict)
+    corr_applied: dict = field(default_factory=dict)
+    corr_after: dict = field(default_factory=dict)
+    strength_used: dict = field(default_factory=dict)
+    residual_fraction: Optional[torch.Tensor] = None
+    max_corr: Optional[torch.Tensor] = None
+    overlap_max: Optional[torch.Tensor] = None
+    overlap_pair: Optional[tuple] = None
+    converged: Optional[torch.Tensor] = None
+    rank: Optional[torch.Tensor] = None
+    skipped: Optional[torch.Tensor] = None
+    passes: int = 1
+    warnings: list = field(default_factory=list)
+
+
+def decorrelate_direction(
+    direction: torch.Tensor,
+    trait_directions: list,
+    trait_specs: list,
+    gates=None,
+    solver: str = "auto",
+    auto_order: bool = True,
+    max_passes: int = DECORR_MAX_PASSES,
+    tolerance: float = DECORR_TOLERANCE,
+    rank_tolerance: float = DECORR_RANK_TOL,
+    min_residual_fraction: float = DECORR_MIN_RESIDUAL,
+) -> DecorrelationResult:
+    """Remove correlated-trait components from the slider direction.
+
+    ``direction`` and every trait direction are ``(B, D)``. Trait directions
+    are normalised per item; a zero direction or a false gate makes a trait
+    inactive for that item. Returns the corrected direction plus per-item
+    diagnostics. Pure: no model calls, so the modes are directly comparable.
+    """
+    eps = 1e-8
+    v0 = direction.float()
+    b = v0.shape[0]
+    n0 = v0.norm(dim=1).clamp_min(eps)
+    n_traits = len(trait_specs)
+    names = [
+        getattr(spec, "name", "") or f"trait_{i}"
+        for i, spec in enumerate(trait_specs)
+    ]
+    modes = [
+        str(getattr(spec, "mode", "hold") or "hold").lower()
+        for spec in trait_specs
+    ]
+
+    if gates is None:
+        gates = [None] * n_traits
+    norm_gates = []
+    for gate in gates:
+        if gate is None:
+            norm_gates.append(torch.ones(b, dtype=torch.bool, device=v0.device))
+        else:
+            norm_gates.append(
+                gate.to(device=v0.device, dtype=torch.bool).reshape(b)
+            )
+
+    units = []
+    active = []
+    for direction_i, gate in zip(trait_directions, norm_gates):
+        flat = direction_i.float()
+        norm = flat.norm(dim=1, keepdim=True).clamp_min(eps)
+        unit = flat / norm
+        is_active = gate & (norm.squeeze(1) > eps)
+        units.append(unit * is_active.unsqueeze(1).float())
+        active.append(is_active)
+
+    if n_traits:
+        corr_raw_t = torch.stack(
+            [(v0 * unit).sum(dim=1) / n0 for unit in units], dim=1
+        )
+        active_mask = torch.stack(active, dim=1)
+    else:
+        corr_raw_t = torch.zeros(b, 0, device=v0.device)
+        active_mask = torch.zeros(b, 0, dtype=torch.bool, device=v0.device)
+
+    # Derive a target for every hold. Explicit targets win; a fixed strength is
+    # converted once from the raw coupling so repeated passes cannot compound.
+    targets = []
+    ranges = []
+    for i, spec in enumerate(trait_specs):
+        target = getattr(spec, "target_correlation", None)
+        if modes[i] == "push":
+            targets.append(None if target is None else float(target))
+            ranges.append(getattr(spec, "strength_range", None))
+        elif target is not None:
+            targets.append(float(target))
+            ranges.append(getattr(spec, "strength_range", None))
+        else:
+            targets.append(
+                corr_after_hold(
+                    corr_raw_t[:, i], getattr(spec, "strength", 1.0)
+                )
+            )
+            # A derived target must not be clamped, or strength 3 would become
+            # strength 2 the moment it is expressed as a target.
+            ranges.append((-1e6, 1e6))
+
+    hold_indices = [i for i, mode in enumerate(modes) if mode != "push"]
+    push_indices = [i for i, mode in enumerate(modes) if mode == "push"]
+    warnings = []
+
+    resolved = str(solver or "auto").lower()
+    if resolved == "auto":
+        resolved = (
+            "joint"
+            if all(is_exact_hold(trait_specs[i]) for i in hold_indices)
+            else "iterative"
+        )
+    elif resolved == "joint" and not all(
+        is_exact_hold(trait_specs[i]) for i in hold_indices
+    ):
+        warnings.append(
+            "joint requires full holds; falling back to iterative."
+        )
+        resolved = "iterative"
+    if resolved not in ("sequential", "iterative", "joint"):
+        warnings.append(
+            f"unknown decorrelation solver '{solver}'; using iterative."
+        )
+        resolved = "iterative"
+
+    order = list(range(n_traits))
+    if resolved == "iterative" and auto_order and hold_indices:
+        scores = []
+        for i in hold_indices:
+            score = _masked_mean_value(corr_raw_t[:, i].abs(), active[i])
+            scores.append((score if score is not None else 0.0, i))
+        scores.sort(key=lambda item: (-item[0], item[1]))
+        order = [i for _, i in scores] + push_indices
+
+    v = v0.clone()
+    corr_applied = {}
+    corr_after = {}
+    strength_used = {}
+    skipped = torch.zeros(b, dtype=torch.bool, device=v0.device)
+    converged = torch.ones(b, dtype=torch.bool, device=v0.device)
+    rank = active_mask.sum(dim=1).long()
+    passes = 1
+
+    if resolved == "sequential":
+        for i in range(n_traits):
+            unit = units[i]
+            gate = active[i].unsqueeze(1).float()
+            projection = (v * unit).sum(dim=1, keepdim=True)
+            current_norm = v.norm(dim=1, keepdim=True).clamp_min(eps)
+            cosine = projection / current_norm
+            corr_applied[names[i]] = cosine.squeeze(1)
+            target = getattr(trait_specs[i], "target_correlation", None)
+            trait_range = getattr(trait_specs[i], "strength_range", None)
+            if modes[i] == "push":
+                if target is not None:
+                    strength = solve_decorrelation_strength_tensor(
+                        cosine.squeeze(1), float(target), "push", trait_range
+                    ).unsqueeze(1)
+                else:
+                    strength = torch.full_like(
+                        cosine, float(getattr(trait_specs[i], "strength", 1.0))
+                    )
+                strength_used[names[i]] = strength.squeeze(1)
+                offset = strength * n0.unsqueeze(1) * unit
+                v = v + offset * gate
+            else:
+                if target is not None:
+                    strength = solve_decorrelation_strength_tensor(
+                        cosine.squeeze(1), float(target), "hold", trait_range
+                    ).unsqueeze(1)
+                else:
+                    strength = torch.full_like(
+                        cosine, float(getattr(trait_specs[i], "strength", 1.0))
+                    )
+                strength_used[names[i]] = strength.squeeze(1)
+                before = v
+                before_norm = current_norm
+                offset = strength * projection * unit
+                v = v - offset * gate
+                residual_norm = v.norm(dim=1, keepdim=True).clamp_min(eps)
+                too_small = (
+                    residual_norm.squeeze(1)
+                    < min_residual_fraction * before_norm.squeeze(1)
+                )
+                if bool(too_small.any().item()):
+                    v = torch.where(too_small.unsqueeze(1), before, v)
+                    skipped |= too_small
+                    warnings.append(
+                        f"correlated trait '{names[i]}' is nearly collinear with "
+                        "the slider direction; decorrelation was skipped for the "
+                        "steps where it would remove almost all of it."
+                    )
+            corr_after[names[i]] = (v * unit).sum(dim=1) / v.norm(
+                dim=1
+            ).clamp_min(eps)
+
+    elif resolved == "iterative":
+        hold_order = [i for i in order if modes[i] != "push"]
+        # A target clamped short of its value must be applied once, not on every
+        # pass, or a clamped strength would compound into full removal.
+        iter_flags = {}
+        unreachable = torch.zeros(b, dtype=torch.bool, device=v0.device)
+        for i in hold_order:
+            explicit = getattr(trait_specs[i], "target_correlation", None)
+            trait_range = getattr(trait_specs[i], "strength_range", None)
+            if explicit is not None and trait_range is not None:
+                raw = solve_decorrelation_strength_tensor(
+                    corr_raw_t[:, i], float(explicit), "hold", (-1e6, 1e6)
+                )
+                clamped = solve_decorrelation_strength_tensor(
+                    corr_raw_t[:, i], float(explicit), "hold", trait_range
+                )
+                flags = (raw - clamped).abs() <= 1e-5
+                iter_flags[i] = flags
+                unreachable |= active[i] & ~flags
+            else:
+                iter_flags[i] = torch.ones(
+                    b, dtype=torch.bool, device=v0.device
+                )
+
+        max_err = torch.full((b,), float("inf"), device=v0.device)
+        for pass_idx in range(1, max(1, int(max_passes)) + 1):
+            passes = pass_idx
+            for i in hold_order:
+                unit = units[i]
+                if pass_idx == 1:
+                    do = active[i]
+                else:
+                    do = active[i] & iter_flags[i]
+                projection = (v * unit).sum(dim=1, keepdim=True)
+                current_norm = v.norm(dim=1, keepdim=True).clamp_min(eps)
+                cosine = (projection / current_norm).squeeze(1)
+                target = targets[i]
+                if isinstance(target, torch.Tensor):
+                    target_vec = target.to(v0.device)
+                else:
+                    target_vec = torch.full_like(cosine, float(target))
+                strength = solve_decorrelation_strength_tensor(
+                    cosine, target_vec, "hold", ranges[i]
+                )
+                offset = strength.unsqueeze(1) * projection * unit
+                v = v - offset * do.unsqueeze(1).float()
+                if pass_idx == 1:
+                    strength_used[names[i]] = strength
+                    # If a target needed a strength outside its range, freeze
+                    # the trait after this first application. Re-applying the
+                    # clamped strength on later passes would compound it.
+                    after_first = (v * unit).sum(dim=1) / v.norm(
+                        dim=1
+                    ).clamp_min(eps)
+                    missed = (after_first - target_vec).abs() > tolerance
+                    low, high = (
+                        ranges[i] if ranges[i] is not None else (0.0, 2.0)
+                    )
+                    at_bound = (strength <= float(low) + 1e-6) | (
+                        strength >= float(high) - 1e-6
+                    )
+                    freeze = active[i] & missed & at_bound
+                    if bool(freeze.any().item()):
+                        iter_flags[i] = iter_flags[i] & ~freeze
+                        unreachable |= freeze
+            # Recompute every residual after the full pass. Checking each trait
+            # immediately after its own correction hides the re-contamination
+            # that a later trait in the same pass causes.
+            max_err = torch.zeros(b, device=v0.device)
+            for i in hold_order:
+                if not bool(active[i].any().item()):
+                    continue
+                after = (v * units[i]).sum(dim=1) / v.norm(
+                    dim=1
+                ).clamp_min(eps)
+                target = targets[i]
+                if isinstance(target, torch.Tensor):
+                    target_vec = target.to(v0.device)
+                else:
+                    target_vec = torch.full_like(after, float(target))
+                error = (after - target_vec).abs()
+                error = torch.where(
+                    active[i], error, torch.zeros_like(error)
+                )
+                max_err = torch.maximum(max_err, error)
+            if float(max_err.max().item()) < tolerance:
+                break
+        converged = (max_err <= tolerance) & ~unreachable
+        if bool(unreachable.any().item()):
+            warnings.append(
+                "one or more targets were clamped by strength_range and could "
+                "not be reached; the clamped correction was applied once."
+            )
+
+    else:  # joint
+        hold_order = [i for i in order if modes[i] != "push"]
+        if hold_order:
+            stacked = torch.stack([units[i] for i in hold_order], dim=1)
+            gram = stacked @ stacked.transpose(1, 2)
+            evals, evecs = torch.linalg.eigh(gram)
+            max_eval = evals[:, -1].clamp_min(eps)
+            keep = evals > (rank_tolerance * max_eval).unsqueeze(1)
+            inverse = torch.where(
+                keep, 1.0 / evals.clamp_min(eps), torch.zeros_like(evals)
+            )
+            coeff = (stacked @ v.unsqueeze(-1)).squeeze(-1)
+            projected = evecs @ (
+                inverse.unsqueeze(-1)
+                * (evecs.transpose(1, 2) @ coeff.unsqueeze(-1))
+            )
+            v = v - (stacked.transpose(1, 2) @ projected).squeeze(-1)
+            rank = keep.sum(dim=1).long()
+            if bool((rank < active_mask.sum(dim=1)).any().item()):
+                warnings.append(
+                    "some trait directions are nearly collinear; the redundant "
+                    "direction was dropped from the joint solve."
+                )
+            for i in hold_order:
+                strength_used[names[i]] = torch.ones(
+                    b, device=v0.device, dtype=torch.float32
+                )
+        # Reverting to the original direction is the honest answer when the
+        # traits span almost all of it: no strength can separate them.
+        residual_norm = v.norm(dim=1)
+        too_small = residual_norm < min_residual_fraction * n0
+        if bool(too_small.any().item()):
+            v = torch.where(too_small.unsqueeze(1), v0, v)
+            skipped |= too_small
+            warnings.append(
+                "the correlated traits span almost all of the slider direction; "
+                "keeping the original direction for the affected items. This is "
+                "a base-model separation problem, not a strength problem."
+            )
+
+    if resolved in ("iterative", "joint"):
+        push_order = [i for i in order if modes[i] == "push"]
+        for i in push_order:
+            unit = units[i]
+            gate = active[i].unsqueeze(1).float()
+            projection = (v * unit).sum(dim=1, keepdim=True)
+            current_norm = v.norm(dim=1, keepdim=True).clamp_min(eps)
+            cosine = (projection / current_norm).squeeze(1)
+            target = targets[i]
+            if target is not None:
+                strength = solve_decorrelation_strength_tensor(
+                    cosine, float(target), "push", ranges[i]
+                )
+            else:
+                strength = torch.full_like(
+                    cosine, float(getattr(trait_specs[i], "strength", 1.0))
+                )
+            strength_used[names[i]] = strength
+            offset = strength.unsqueeze(1) * n0.unsqueeze(1) * unit
+            v = v + offset * gate
+
+    corr_raw = {}
+    corr_final = {}
+    for i in range(n_traits):
+        corr_raw[names[i]] = corr_raw_t[:, i]
+        corr_final[names[i]] = (v * units[i]).sum(dim=1) / v.norm(
+            dim=1
+        ).clamp_min(eps)
+
+    residual_fraction = v.norm(dim=1) / n0
+    if n_traits:
+        stacked_corr = torch.stack(
+            [corr_final[names[i]].abs() for i in range(n_traits)], dim=1
+        )
+        max_corr = torch.where(
+            active_mask, stacked_corr, torch.zeros_like(stacked_corr)
+        ).max(dim=1).values
+        unit_matrix = torch.stack(units, dim=1)
+        pairwise = (unit_matrix @ unit_matrix.transpose(1, 2)).abs()
+        overlap_max = torch.zeros(b, device=v0.device)
+        overlap_pair = None
+        best = -1.0
+        for a in range(n_traits):
+            for c in range(a + 1, n_traits):
+                pair_mask = active[a] & active[c]
+                pair_value = _masked_mean_value(pairwise[:, a, c], pair_mask)
+                if pair_value is None:
+                    continue
+                overlap_max = torch.maximum(
+                    overlap_max,
+                    torch.where(
+                        pair_mask,
+                        pairwise[:, a, c],
+                        torch.zeros(b, device=v0.device),
+                    ),
+                )
+                if pair_value > best:
+                    best = pair_value
+                    overlap_pair = (names[a], names[c])
+    else:
+        max_corr = torch.zeros(b, device=v0.device)
+        overlap_max = torch.zeros(b, device=v0.device)
+        overlap_pair = None
+
+    return DecorrelationResult(
+        direction=v,
+        solver=resolved,
+        corr_raw=corr_raw,
+        corr_final=corr_final,
+        corr_applied=corr_applied,
+        corr_after=corr_after,
+        strength_used=strength_used,
+        residual_fraction=residual_fraction,
+        max_corr=max_corr,
+        overlap_max=overlap_max,
+        overlap_pair=overlap_pair,
+        converged=converged,
+        rank=rank,
+        skipped=skipped,
+        passes=passes,
+        warnings=list(dict.fromkeys(warnings)),
+    )
 
 
 class ConceptSliderTrainer(DiffusionTrainer):
@@ -215,6 +704,10 @@ class ConceptSliderTrainer(DiffusionTrainer):
         self.correlated_trait_embeds = []
         self._corr_warned = set()
         self._trait_gate_warned = False
+        self._decorr_mode = self.slider.decorrelation_mode
+        self._decorr_calibration = None
+        self._decorr_calibrated = False
+        self._decorr_warned = set()
 
     def hook_before_train_loop(self):
         # do this before calling parent as it unloads the text encoder if requested
@@ -302,6 +795,7 @@ class ConceptSliderTrainer(DiffusionTrainer):
                     f"Using {len(self.correlated_trait_embeds)} correlated trait(s) "
                     f"for decorrelation: {names}"
                 )
+                self._resolve_decorrelation_mode()
 
             if self.slider.frozen_chunk_groups:
                 self.print(
@@ -373,6 +867,138 @@ class ConceptSliderTrainer(DiffusionTrainer):
                 "Per-dataset traits: no dataset selects "
                 f"{', '.join(unused)}; those traits will never be applied. "
                 "Use slider_traits: null on a dataset to apply every trait there."
+            )
+
+    def _resolve_decorrelation_mode(self):
+        """Resolve ``auto`` once so every step uses the same solver."""
+        configured = getattr(self.slider, "decorrelation_mode", "auto")
+        holds = [
+            trait
+            for trait, _, _ in self.correlated_trait_embeds
+            if str(getattr(trait, "mode", "hold")).lower() != "push"
+        ]
+        exact = all(is_exact_hold(trait) for trait in holds)
+        if configured == "auto":
+            resolved = "joint" if exact else "iterative"
+        elif configured == "joint" and not exact:
+            resolved = "iterative"
+            self.print(
+                "Decorrelator: joint requires full holds (strength 1 or "
+                "target_correlation 0); falling back to iterative."
+            )
+        elif configured in DECORR_MODES:
+            resolved = configured
+        else:
+            resolved = "iterative"
+            self.print(
+                f"Decorrelator: unknown mode '{configured}'; using iterative."
+            )
+        self._decorr_mode = resolved
+        self.print(
+            f"Decorrelator: mode={configured} -> {resolved}, "
+            f"order="
+            f"{'auto' if getattr(self.slider, 'decorrelation_auto_order', True) else 'manual'}, "
+            f"{len(self.correlated_trait_embeds)} trait(s), {len(holds)} hold(s)."
+        )
+
+    def _print_decorrelation_warnings(self, warnings):
+        for message in warnings:
+            if message in self._decorr_warned:
+                continue
+            self._decorr_warned.add(message)
+            self.print(message)
+
+    def _record_decorrelation_calibration(
+        self, result, names, gates, masked_mean
+    ):
+        """Accumulate the first few steps and print one calibration summary."""
+        if self._decorr_calibrated or DECORR_CALIBRATION_STEPS <= 0:
+            return
+        if self._decorr_calibration is None:
+            self._decorr_calibration = {
+                "steps": 0,
+                "corr": {},
+                "counts": {},
+                "overlap": 0.0,
+                "overlap_pair": None,
+                "residual": 0.0,
+                "converged": 0.0,
+                "solver": result.solver,
+            }
+        state = self._decorr_calibration
+        any_active = None
+        for gate in gates:
+            active = (
+                gate
+                if gate is not None
+                else torch.ones(
+                    result.direction.shape[0],
+                    dtype=torch.bool,
+                    device=result.direction.device,
+                )
+            )
+            any_active = active if any_active is None else (any_active | active)
+        if any_active is None or not bool(any_active.any().item()):
+            return
+        for i, name in enumerate(names):
+            value = masked_mean(result.corr_raw.get(name), gates[i])
+            if value is None:
+                continue
+            state["corr"][name] = state["corr"].get(name, 0.0) + abs(value)
+            state["counts"][name] = state["counts"].get(name, 0) + 1
+        state["steps"] += 1
+        state["overlap"] += masked_mean(result.overlap_max, any_active) or 0.0
+        state["residual"] += (
+            masked_mean(result.residual_fraction, any_active) or 0.0
+        )
+        state["converged"] += (
+            masked_mean(result.converged.float(), any_active) or 0.0
+        )
+        if result.overlap_pair is not None:
+            state["overlap_pair"] = result.overlap_pair
+        if state["steps"] < DECORR_CALIBRATION_STEPS:
+            return
+        self._decorr_calibrated = True
+        steps = max(1, state["steps"])
+        traits = ", ".join(
+            f"{name} r={state['corr'][name] / max(1, state['counts'][name]):.2f}"
+            for name in state["corr"]
+        )
+        pair = state["overlap_pair"]
+        pair_text = f" ({pair[0]}/{pair[1]})" if pair else ""
+        overlap = state["overlap"] / steps
+        residual = state["residual"] / steps
+        converged = state["converged"] / steps
+        self.print(
+            f"Decorrelator calibration ({state['steps']} steps):\n"
+            f"  mode: {getattr(self.slider, 'decorrelation_mode', 'auto')} "
+            f"-> {state['solver']}\n"
+            f"  traits: {traits or 'none'}\n"
+            f"  max pairwise overlap: {overlap:.2f}{pair_text}\n"
+            f"  mean residual after removal: {residual:.2f} of |v| "
+            f"({(1.0 - residual) * 100:.0f}% removed)"
+        )
+        if overlap > 0.95:
+            self.print(
+                "  warning: two traits are nearly collinear. Merge them, or "
+                "supply paired images where the direction comes from the edit."
+            )
+        for name, total in state["corr"].items():
+            mean = total / max(1, state["counts"].get(name, 1))
+            if mean > 0.98:
+                self.print(
+                    f"  warning: trait '{name}' is nearly collinear with the "
+                    "slider direction; it cannot be separated by projection."
+                )
+        if residual > 0.5:
+            self.print(
+                "  warning: the active traits span most of the slider "
+                "direction; little signal remains after removal."
+            )
+        if converged < 0.8:
+            self.print(
+                "  warning: some targets could not be reached; check for "
+                "conflicting targets or a strength_range clamp."
             )
 
     def _build_trait_gates(self, batch, batch_size):
@@ -616,136 +1242,119 @@ class ConceptSliderTrainer(DiffusionTrainer):
             negative = -positive
 
             # Decorrelate the slider direction from traits that move with it.
-            # This is the training-time equivalent of subtracting a second slider
-            # at inference: hold removes the trait component from the direction,
-            # push adds a signed offset along it.
+            # The solver is pure: it takes the flattened direction and returns
+            # the corrected one plus diagnostics, so `sequential`, `iterative`,
+            # and `joint` are directly comparable.
             if trait_predictions:
-                direction_norm = (
-                    positive.flatten(1).float().norm(dim=1).clamp_min(1e-6)
-                )
 
                 def masked_mean(values, active):
                     # Per-dataset gating: average the diagnostics over the items
                     # the trait actually applies to, so a mixed batch does not
                     # blend a legible crop with a frame that has no trait.
+                    if values is None:
+                        return None
                     if active is None:
                         return float(values.mean().item())
                     if not bool(active.any().item()):
                         return None
                     return float(values[active].mean().item())
 
-                for idx, (
-                    trait,
-                    trait_positive_pred,
-                    trait_negative_pred,
-                    gate,
-                ) in enumerate(trait_predictions):
-                    name = trait.name or f"trait_{idx}"
-                    gate_view = None
-                    if gate is not None:
-                        gate_view = gate.view(-1, 1, 1, 1).to(dtype)
-                    before_trait = positive
-                    before_norm = (
-                        before_trait.flatten(1).float().norm(dim=1).clamp_min(1e-6)
-                    )
-                    trait_direction = trait_positive_pred - trait_negative_pred
-                    trait_norm = (
-                        trait_direction.flatten(1).float().norm(dim=1).clamp_min(1e-6)
-                    )
-                    trait_unit = (
-                        trait_direction.float() / trait_norm.view(-1, 1, 1, 1)
-                    ).to(dtype)
-                    projection = (
-                        (positive.float() * trait_unit.float())
-                        .flatten(1)
-                        .sum(dim=1, keepdim=True)
-                    )
-                    current_norm = (
-                        positive.flatten(1).float().norm(dim=1).clamp_min(1e-6)
-                    )
-                    cosine = projection.squeeze(1) / current_norm
+                flat_positive = positive.flatten(1).float()
+                trait_dirs = [
+                    (trait_positive_pred - trait_negative_pred).flatten(1)
+                    for _, trait_positive_pred, trait_negative_pred, _ in trait_predictions
+                ]
+                trait_specs = [trait for trait, _, _, _ in trait_predictions]
+                trait_gates = [gate for _, _, _, gate in trait_predictions]
+                result = decorrelate_direction(
+                    flat_positive,
+                    trait_dirs,
+                    trait_specs,
+                    trait_gates,
+                    solver=getattr(self, "_decorr_mode", None)
+                    or getattr(self.slider, "decorrelation_mode", "auto"),
+                    auto_order=getattr(
+                        self.slider, "decorrelation_auto_order", True
+                    ),
+                )
+                positive = result.direction.reshape_as(positive).to(dtype)
+                self._print_decorrelation_warnings(result.warnings)
 
-                    mode = str(trait.mode).lower()
-                    target_correlation = getattr(
-                        trait, "target_correlation", None
-                    )
-                    if target_correlation is not None:
-                        strength = solve_decorrelation_strength(
-                            cosine,
-                            target_correlation,
-                            mode,
-                            getattr(trait, "strength_range", None),
-                        ).to(dtype)
-                        strength_mean = masked_mean(strength, gate)
+                for idx, spec in enumerate(trait_specs):
+                    name = spec.name or f"trait_{idx}"
+                    gate = trait_gates[idx]
+                    for key, table in (
+                        ("slider/corr_raw", result.corr_raw),
+                        ("slider/corr_final", result.corr_final),
+                    ):
+                        value = masked_mean(table.get(name), gate)
+                        if value is not None:
+                            self.additional_logs[f"{key}/{name}"] = value
+                    # `corr` / `corr_left` stay as the legacy pair in
+                    # sequential mode; in the new modes they alias raw/final
+                    # so existing graphs keep a consistent pair of series.
+                    if result.corr_applied:
+                        corr_value = masked_mean(
+                            result.corr_applied.get(name), gate
+                        )
+                        corr_left = masked_mean(
+                            result.corr_after.get(name), gate
+                        )
+                    else:
+                        corr_value = masked_mean(
+                            result.corr_raw.get(name), gate
+                        )
+                        corr_left = masked_mean(
+                            result.corr_final.get(name), gate
+                        )
+                    if corr_value is not None:
+                        self.additional_logs[f"slider/corr/{name}"] = corr_value
+                    if corr_left is not None:
+                        self.additional_logs[f"slider/corr_left/{name}"] = corr_left
+                    if getattr(spec, "target_correlation", None) is not None:
+                        strength_mean = masked_mean(
+                            result.strength_used.get(name), gate
+                        )
                         if strength_mean is not None:
                             self.additional_logs[f"slider/strength/{name}"] = (
                                 strength_mean
                             )
-                        strength_view = strength.view(-1, 1, 1, 1)
-                    else:
-                        strength_view = float(trait.strength)
 
-                    if mode == "push":
-                        offset = (
-                            strength_view
-                            * direction_norm.view(-1, 1, 1, 1)
-                            * trait_unit.float()
-                        ).to(dtype)
-                        if gate_view is not None:
-                            offset = offset * gate_view
-                        positive = positive + offset
-                    else:
-                        offset = (
-                            strength_view
-                            * projection.view(-1, 1, 1, 1)
-                            * trait_unit.float()
-                        ).to(dtype)
-                        if gate_view is not None:
-                            offset = offset * gate_view
-                        positive = positive - offset
-
-                    residual_norm = (
-                        positive.flatten(1).float().norm(dim=1).clamp_min(1e-6)
+                any_active = None
+                for gate in trait_gates:
+                    active = (
+                        gate
+                        if gate is not None
+                        else torch.ones(
+                            result.direction.shape[0],
+                            dtype=torch.bool,
+                            device=result.direction.device,
+                        )
                     )
-                    # A near-collinear trait plus a full hold can remove almost
-                    # the whole slider direction. Keep the previous direction for
-                    # those batch items instead of training on a degenerate target.
-                    too_small = residual_norm < 0.05 * before_norm
-                    if bool(too_small.any().item()):
-                        positive = torch.where(
-                            too_small.view(-1, 1, 1, 1),
-                            before_trait,
-                            positive,
-                        )
-                        residual_norm = (
-                            positive.flatten(1).float().norm(dim=1).clamp_min(1e-6)
-                        )
-                        warned = getattr(self, "_corr_warned", None)
-                        if warned is None:
-                            warned = set()
-                            self._corr_warned = warned
-                        if name not in warned:
-                            warned.add(name)
-                            self.print(
-                                f"Correlated trait '{name}' is nearly collinear with "
-                                f"the slider direction; decorrelation was skipped for "
-                                f"the steps where it would remove almost all of it."
-                            )
-
-                    residual = (
-                        (positive.float() * trait_unit.float())
-                        .flatten(1)
-                        .sum(dim=1, keepdim=True)
-                    ).squeeze(1) / residual_norm
-
-                    corr_value = masked_mean(cosine, gate)
-                    if corr_value is not None:
-                        self.additional_logs[f"slider/corr/{name}"] = corr_value
-                    corr_left_value = masked_mean(residual, gate)
-                    if corr_left_value is not None:
-                        self.additional_logs[f"slider/corr_left/{name}"] = (
-                            corr_left_value
-                        )
+                    any_active = (
+                        active if any_active is None else (any_active | active)
+                    )
+                for key, values in (
+                    ("slider/decorr_residual", result.residual_fraction),
+                    ("slider/decorr_max_corr", result.max_corr),
+                    ("slider/trait_overlap_max", result.overlap_max),
+                    ("slider/decorr_converged", result.converged.float()),
+                ):
+                    value = masked_mean(values, any_active)
+                    if value is not None:
+                        self.additional_logs[key] = value
+                self.additional_logs["slider/decorr_passes"] = float(
+                    result.passes
+                )
+                self._record_decorrelation_calibration(
+                    result,
+                    [
+                        spec.name or f"trait_{i}"
+                        for i, spec in enumerate(trait_specs)
+                    ],
+                    trait_gates,
+                    masked_mean,
+                )
                 negative = -positive
 
             enhance_positive_target = neutral_pred + guidance_scale * positive

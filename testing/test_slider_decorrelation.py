@@ -20,7 +20,11 @@ from extensions_built_in.concept_slider.ConceptSliderTrainer import (
     ConceptSliderTrainer,
     ConceptSliderTrainerConfig,
     CorrelatedTraitConfig,
+    corr_after_hold,
+    decorrelate_direction,
+    is_exact_hold,
     slice_prompt_embeds,
+    solve_decorrelation_strength,
 )
 from toolkit.prompt_utils import PromptEmbeds, concat_prompt_embeds
 from toolkit.advanced_prompt_embeds import AdvancedPromptEmbeds
@@ -114,6 +118,8 @@ def make_trainer(
     frozen_chunk_groups=None,
     per_dataset_traits=False,
     traits=None,
+    decorrelation_mode="auto",
+    decorrelation_auto_order=True,
 ):
     trainer = object.__new__(ConceptSliderTrainer)
     trainer.train_config = SimpleNamespace(
@@ -126,6 +132,8 @@ def make_trainer(
         anchor_strength=0.5,
         frozen_chunk_groups=frozen_chunk_groups,
         per_dataset_traits=per_dataset_traits,
+        decorrelation_mode=decorrelation_mode,
+        decorrelation_auto_order=decorrelation_auto_order,
     )
     trainer.anchor_class = None
     trainer.anchor_class_embeds = None
@@ -139,6 +147,9 @@ def make_trainer(
     trainer.additional_logs = {}
     trainer._corr_warned = set()
     trainer._trait_gate_warned = False
+    trainer._decorr_warned = set()
+    trainer._decorr_calibration = None
+    trainer._decorr_calibrated = False
     trainer.print = lambda *args: None
 
     trainer.correlated_trait_embeds = []
@@ -525,8 +536,8 @@ def test_trait_order_changes_result():
     # Directions at different angles to the slider, so order is observable.
     first = ("first", [(0, 1.0), (1, 1.0)])  # cos(d_A, d) = 1/sqrt(2)
     second = ("second", [(0, 1.0), (2, 2.0)])  # cos(d_A, d) = 1/sqrt(5)
-    forward = make_trainer(traits=[first, second])
-    backward = make_trainer(traits=[second, first])
+    forward = make_trainer(traits=[first, second], decorrelation_mode="sequential")
+    backward = make_trainer(traits=[second, first], decorrelation_mode="sequential")
     run_loss(forward)
     run_loss(backward)
 
@@ -567,6 +578,279 @@ def test_dataset_config_parses_slider_traits():
     print("  PASS test_dataset_config_parses_slider_traits")
 
 
+def trait_spec(name, mode="hold", strength=1.0, target=None, strength_range=None):
+    return SimpleNamespace(
+        name=name,
+        mode=mode,
+        strength=strength,
+        target_correlation=target,
+        strength_range=strength_range,
+    )
+
+
+def run_solver(v, directions, specs, solver="auto", gates=None, auto_order=True):
+    return decorrelate_direction(
+        v.view(1, -1),
+        [direction.view(1, -1) for direction in directions],
+        specs,
+        gates=gates,
+        solver=solver,
+        auto_order=auto_order,
+    )
+
+
+def test_joint_is_order_invariant_for_positive_overlap():
+    v = torch.tensor([1.0, 0.3, 0.5])
+    a = torch.tensor([1.0, 0.0, 0.0])
+    b = torch.tensor([0.866, 0.5, 0.0])
+    forward = run_solver(
+        v, [a, b], [trait_spec("a"), trait_spec("b")], solver="joint"
+    )
+    backward = run_solver(
+        v, [b, a], [trait_spec("b"), trait_spec("a")], solver="joint"
+    )
+    assert torch.allclose(forward.direction, backward.direction, atol=1e-6)
+    assert abs(forward.corr_final["a"][0]) < 1e-5
+    assert abs(forward.corr_final["b"][0]) < 1e-5
+    # The residual is the part outside the span, not zero.
+    assert abs(forward.residual_fraction[0] - 0.5 / v.norm()) < 1e-5
+    print("  PASS test_joint_is_order_invariant_for_positive_overlap")
+
+
+def test_joint_is_order_invariant_for_negative_overlap():
+    v = torch.tensor([1.0, 0.3, 0.5])
+    a = torch.tensor([1.0, 0.0, 0.0])
+    c = torch.tensor([-0.866, 0.5, 0.0])
+    forward = run_solver(
+        v, [a, c], [trait_spec("a"), trait_spec("c")], solver="joint"
+    )
+    backward = run_solver(
+        v, [c, a], [trait_spec("c"), trait_spec("a")], solver="joint"
+    )
+    assert torch.allclose(forward.direction, backward.direction, atol=1e-6)
+    assert abs(forward.corr_final["a"][0]) < 1e-5
+    assert abs(forward.corr_final["c"][0]) < 1e-5
+    print("  PASS test_joint_is_order_invariant_for_negative_overlap")
+
+
+def test_iterative_matches_joint_for_full_holds():
+    v = torch.tensor([1.0, 0.3, 0.5])
+    a = torch.tensor([1.0, 0.0, 0.0])
+    b = torch.tensor([0.866, 0.5, 0.0])
+    specs = [trait_spec("a"), trait_spec("b")]
+    joint = run_solver(v, [a, b], specs, solver="joint")
+    iterative = run_solver(v, [a, b], specs, solver="iterative")
+    assert torch.allclose(joint.direction, iterative.direction, atol=0.01)
+    assert abs(iterative.corr_final["a"][0]) < 0.01
+    assert abs(iterative.corr_final["b"][0]) < 0.01
+    print("  PASS test_iterative_matches_joint_for_full_holds")
+
+
+def test_strength_to_target_round_trip():
+    r = torch.tensor([0.5])
+    for strength in (0.0, 0.5, 1.0, 2.0):
+        target = corr_after_hold(r, strength)
+        solved = solve_decorrelation_strength(
+            r, float(target), "hold", (-1e6, 1e6)
+        )
+        assert abs(solved.item() - strength) < 1e-5, (
+            strength,
+            target,
+            solved,
+        )
+    print("  PASS test_strength_to_target_round_trip")
+
+
+def test_fractional_strength_does_not_compound():
+    v = torch.tensor([1.0, 0.0, 0.5])
+    a = torch.tensor([1.0, 0.0, 0.0])
+    result = run_solver(
+        v, [a], [trait_spec("a", strength=0.5)], solver="iterative"
+    )
+    raw = result.corr_raw["a"][0]
+    expected = corr_after_hold(raw.view(1), 0.5)[0]
+    assert abs(result.corr_final["a"][0] - expected.item()) < 1e-4
+    # Half of the coupling remains; iterating must not remove everything.
+    assert result.corr_final["a"][0] > 0.2
+    print("  PASS test_fractional_strength_does_not_compound")
+
+
+def test_push_is_applied_once():
+    v = torch.tensor([1.0, 0.0])
+    a = torch.tensor([1.0, 0.0])
+    result = run_solver(
+        v, [a], [trait_spec("a", mode="push", strength=0.5)],
+        solver="iterative",
+    )
+    expected = v + 0.5 * v.norm() * a
+    assert torch.allclose(result.direction[0], expected, atol=1e-6)
+    print("  PASS test_push_is_applied_once")
+
+
+def test_fixed_strength_pushes_commute():
+    v = torch.tensor([1.0, 0.3, 0.5])
+    a = torch.tensor([1.0, 0.0, 0.0])
+    b = torch.tensor([0.866, 0.5, 0.0])
+    forward = run_solver(
+        v,
+        [a, b],
+        [
+            trait_spec("a", mode="push", strength=0.4),
+            trait_spec("b", mode="push", strength=0.7),
+        ],
+        solver="joint",
+    )
+    backward = run_solver(
+        v,
+        [b, a],
+        [
+            trait_spec("b", mode="push", strength=0.7),
+            trait_spec("a", mode="push", strength=0.4),
+        ],
+        solver="joint",
+    )
+    assert torch.allclose(forward.direction, backward.direction, atol=1e-6)
+    print("  PASS test_fixed_strength_pushes_commute")
+
+
+def test_joint_drops_duplicate_direction():
+    v = torch.tensor([1.0, 0.3, 0.5])
+    a = torch.tensor([1.0, 0.0, 0.0])
+    result = run_solver(
+        v, [a, a], [trait_spec("a"), trait_spec("a2")], solver="joint"
+    )
+    assert result.rank[0].item() == 1, result.rank
+    assert any("collinear" in message for message in result.warnings)
+    assert abs(result.corr_final["a"][0]) < 1e-5
+    print("  PASS test_joint_drops_duplicate_direction")
+
+
+def test_gating_excludes_inactive_trait():
+    v = torch.tensor([1.0, 0.3, 0.5])
+    a = torch.tensor([1.0, 0.0, 0.0])
+    b = torch.tensor([0.866, 0.5, 0.0])
+    gates = [torch.tensor([True]), torch.tensor([False])]
+    gated = run_solver(
+        v,
+        [a, b],
+        [trait_spec("a"), trait_spec("b")],
+        solver="joint",
+        gates=gates,
+    )
+    alone = run_solver(v, [a], [trait_spec("a")], solver="joint")
+    assert torch.allclose(gated.direction, alone.direction, atol=1e-6)
+    print("  PASS test_gating_excludes_inactive_trait")
+
+
+def test_guard_keeps_original_when_removal_is_total():
+    v = torch.tensor([1.0, 0.3])
+    a = torch.tensor([1.0, 0.0])
+    b = torch.tensor([0.866, 0.5])
+    result = run_solver(
+        v, [a, b], [trait_spec("a"), trait_spec("b")], solver="joint"
+    )
+    assert bool(result.skipped[0].item()) is True
+    assert torch.allclose(result.direction[0], v, atol=1e-6)
+    assert result.warnings
+    print("  PASS test_guard_keeps_original_when_removal_is_total")
+
+
+def test_clamped_target_reports_not_converged():
+    v = torch.tensor([1.0, 1.0])
+    a = torch.tensor([1.0, 0.0])
+    result = run_solver(
+        v,
+        [a],
+        [trait_spec("a", target=-0.2, strength_range=(0.0, 0.5))],
+        solver="iterative",
+    )
+    assert bool(result.converged[0].item()) is False
+    assert abs(result.strength_used["a"][0].item() - 0.5) < 1e-5
+    assert result.corr_final["a"][0] > 0.0
+    print("  PASS test_clamped_target_reports_not_converged")
+
+
+def test_auto_resolves_joint_for_full_holds():
+    v = torch.tensor([1.0, 0.3, 0.5])
+    a = torch.tensor([1.0, 0.0, 0.0])
+    exact = run_solver(v, [a], [trait_spec("a")], solver="auto")
+    assert exact.solver == "joint", exact.solver
+    partial = run_solver(
+        v, [a], [trait_spec("a", strength=0.5)], solver="auto"
+    )
+    assert partial.solver == "iterative", partial.solver
+    targeted = run_solver(
+        v, [a], [trait_spec("a", target=0.05)], solver="auto"
+    )
+    assert targeted.solver == "iterative", targeted.solver
+    print("  PASS test_auto_resolves_joint_for_full_holds")
+
+
+def test_joint_mode_is_order_invariant_at_trainer_level():
+    first = ("first", [(0, 1.0), (1, 1.0)])
+    second = ("second", [(0, 1.0), (2, 2.0)])
+    forward = make_trainer(traits=[first, second], decorrelation_mode="joint")
+    backward = make_trainer(traits=[second, first], decorrelation_mode="joint")
+    run_loss(forward)
+    run_loss(backward)
+    for name in ("first", "second"):
+        key = f"slider/corr_final/{name}"
+        assert abs(forward.additional_logs[key] - backward.additional_logs[key]) < 1e-5
+        assert abs(forward.additional_logs[key]) < 1e-5, forward.additional_logs[key]
+        assert f"slider/corr_raw/{name}" in forward.additional_logs
+    for key in (
+        "slider/decorr_residual",
+        "slider/decorr_max_corr",
+        "slider/trait_overlap_max",
+        "slider/decorr_passes",
+        "slider/decorr_converged",
+    ):
+        assert key in forward.additional_logs, key
+    print("  PASS test_joint_mode_is_order_invariant_at_trainer_level")
+
+
+def test_config_parses_decorrelation_mode():
+    default = ConceptSliderTrainerConfig()
+    assert default.decorrelation_mode == "auto", default.decorrelation_mode
+    assert default.decorrelation_auto_order is True
+    assert (
+        ConceptSliderTrainerConfig(decorrelation_mode="joint").decorrelation_mode
+        == "joint"
+    )
+    assert (
+        ConceptSliderTrainerConfig(decorrelation_mode="bogus").decorrelation_mode
+        == "auto"
+    )
+    assert (
+        ConceptSliderTrainerConfig(decorrelation_auto_order=False).decorrelation_auto_order
+        is False
+    )
+    print("  PASS test_config_parses_decorrelation_mode")
+
+
+def test_sequential_order_changes_result():
+    v = torch.tensor([1.0, 0.3, 0.5])
+    a = torch.tensor([1.0, 0.0, 0.0])
+    b = torch.tensor([0.866, 0.5, 0.0])
+    forward = run_solver(
+        v, [a, b], [trait_spec("a"), trait_spec("b")], solver="sequential"
+    )
+    backward = run_solver(
+        v, [b, a], [trait_spec("b"), trait_spec("a")], solver="sequential"
+    )
+    assert not torch.allclose(forward.direction, backward.direction, atol=1e-4)
+    print("  PASS test_sequential_order_changes_result")
+
+
+def test_corr_raw_is_the_uncorrected_coupling():
+    v = torch.tensor([1.0, 0.3, 0.5])
+    a = torch.tensor([1.0, 0.0, 0.0])
+    result = run_solver(v, [a], [trait_spec("a")], solver="joint")
+    expected = (v * a).sum() / v.norm()
+    assert abs(result.corr_raw["a"][0] - expected) < 1e-6
+    print("  PASS test_corr_raw_is_the_uncorrected_coupling")
+
+
 if __name__ == "__main__":
     test_hold_strength_one_removes_component()
     test_hold_strength_zero_is_noop()
@@ -599,4 +883,20 @@ if __name__ == "__main__":
     test_trait_order_changes_result()
     test_config_parses_per_dataset_traits()
     test_dataset_config_parses_slider_traits()
+    test_joint_is_order_invariant_for_positive_overlap()
+    test_joint_is_order_invariant_for_negative_overlap()
+    test_iterative_matches_joint_for_full_holds()
+    test_strength_to_target_round_trip()
+    test_fractional_strength_does_not_compound()
+    test_push_is_applied_once()
+    test_fixed_strength_pushes_commute()
+    test_joint_drops_duplicate_direction()
+    test_gating_excludes_inactive_trait()
+    test_guard_keeps_original_when_removal_is_total()
+    test_clamped_target_reports_not_converged()
+    test_auto_resolves_joint_for_full_holds()
+    test_joint_mode_is_order_invariant_at_trainer_level()
+    test_config_parses_decorrelation_mode()
+    test_sequential_order_changes_result()
+    test_corr_raw_is_the_uncorrected_coupling()
     print("All slider decorrelation tests passed.")

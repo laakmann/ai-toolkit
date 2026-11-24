@@ -300,3 +300,72 @@ test('axis groups share one scale per metric family', () => {
   assert.equal(axisGroupForKey('loss/reg_consistency/raw').id, 'reg_consistency');
   assert.equal(axisGroupForKey('something_unknown').id, 'other');
 });
+
+test('slider summary keys parse without a trait name', () => {
+  assert.deepEqual(parseSliderKey('slider/decorr_residual'), {
+    metric: 'decorr_residual',
+    name: '',
+  });
+  assert.deepEqual(parseSliderKey('slider/trait_overlap_max'), {
+    metric: 'trait_overlap_max',
+    name: '',
+  });
+  assert.equal(parseSliderKey('slider/not_a_summary'), null);
+  assert.deepEqual(parseSliderKey('slider/corr_raw/eyebrows'), {
+    metric: 'corr_raw',
+    name: 'eyebrows',
+  });
+});
+
+test('raw and final coupling get readable labels', () => {
+  assert.equal(formatLossKeyLabel('slider/corr_raw/eyebrows'), 'eyebrows (raw)');
+  assert.equal(formatLossKeyLabel('slider/corr_final/eyebrows'), 'eyebrows (final)');
+  assert.equal(formatLossKeyLabel('slider/decorr_residual'), 'residual');
+  assert.equal(formatLossKeyLabel('slider/decorr_max_corr'), 'max corr');
+  assert.equal(formatLossKeyLabel('slider/trait_overlap_max'), 'overlap');
+  assert.equal(formatLossKeyLabel('slider/decorr_passes'), 'passes');
+  assert.equal(formatLossKeyLabel('slider/decorr_converged'), 'converged');
+});
+
+test('raw and final coupling join the correlation and residual sections', () => {
+  const sections = groupLossKeys([
+    'slider/corr/eyebrows',
+    'slider/corr_raw/eyebrows',
+    'slider/corr_left/eyebrows',
+    'slider/corr_final/eyebrows',
+    'slider/decorr_residual',
+    'slider/decorr_max_corr',
+    'slider/trait_overlap_max',
+  ]);
+  const byId = new Map(sections.map(section => [section.id, section]));
+  assert.deepEqual(
+    byId.get('slider-corr')?.entries.map(entry => entry.key),
+    ['slider/corr/eyebrows', 'slider/corr_raw/eyebrows'],
+  );
+  assert.deepEqual(
+    byId.get('slider-corr-left')?.entries.map(entry => entry.key),
+    ['slider/corr_left/eyebrows', 'slider/corr_final/eyebrows'],
+  );
+  assert.deepEqual(
+    byId.get('slider-summary')?.entries.map(entry => entry.shortLabel),
+    ['residual', 'max corr', 'overlap'],
+  );
+  assert.equal(byId.get('slider-summary')?.defaultOpen, true);
+});
+
+test('slider summary keys get their own axis family', () => {
+  assert.equal(axisGroupForKey('slider/corr_raw/eyebrows').id, 'corr');
+  assert.equal(axisGroupForKey('slider/corr_final/eyebrows').id, 'corr_left');
+  assert.equal(axisGroupForKey('slider/decorr_residual').id, 'decorr');
+  assert.equal(axisGroupForKey('slider/trait_overlap_max').id, 'decorr');
+});
+
+test('slider summary keys do not collide on a trait colour identity', () => {
+  assert.equal(seriesIdentityKey('slider/decorr_residual'), 'key:slider/decorr_residual');
+  assert.equal(
+    seriesIdentityKey('slider/corr/eyebrows'),
+    seriesIdentityKey('slider/corr_final/eyebrows'),
+  );
+  assert.notDeepEqual(metricDash('corr_raw'), metricDash('corr'));
+  assert.notDeepEqual(metricDash('corr_final'), metricDash('corr_left'));
+});

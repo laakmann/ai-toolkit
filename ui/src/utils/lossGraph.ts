@@ -32,13 +32,36 @@ export interface SliderKeyInfo {
   name: string;
 }
 
+/** Summary keys that carry no trait name, e.g. `slider/decorr_residual`. */
+export const SLIDER_SUMMARY_METRICS = new Set([
+  'decorr_residual',
+  'decorr_max_corr',
+  'trait_overlap_max',
+  'decorr_passes',
+  'decorr_converged',
+]);
+
 export function parseSliderKey(key: string): SliderKeyInfo | null {
   if (!key.startsWith('slider/')) return null;
   const parts = key.slice('slider/'.length).split('/').filter(Boolean);
-  if (parts.length < 2) return null;
+  if (parts.length === 0) return null;
   const metric = parts[0];
+  if (parts.length === 1) {
+    // Metric-only summary keys have no trait name.
+    return SLIDER_SUMMARY_METRICS.has(metric) ? { metric, name: '' } : null;
+  }
   const name = parts.slice(1).join('/');
   return { metric, name };
+}
+
+/** Short, human label for a slider summary metric. */
+export function sliderSummaryLabel(metric: string): string {
+  if (metric === 'decorr_residual') return 'residual';
+  if (metric === 'decorr_max_corr') return 'max corr';
+  if (metric === 'trait_overlap_max') return 'overlap';
+  if (metric === 'decorr_passes') return 'passes';
+  if (metric === 'decorr_converged') return 'converged';
+  return metric;
 }
 
 /** Humanize a metric path token: `base_raw` -> `base raw`. */
@@ -127,7 +150,16 @@ export function formatLossKeyLabel(key: string): string {
   if (key === 'additional_model_loss') return 'additional model loss';
 
   const slider = parseSliderKey(key);
-  if (slider) return `${slider.name} (${slider.metric})`;
+  if (slider) {
+    if (!slider.name) return sliderSummaryLabel(slider.metric);
+    const metricLabel =
+      slider.metric === 'corr_raw'
+        ? 'raw'
+        : slider.metric === 'corr_final'
+          ? 'final'
+          : slider.metric;
+    return `${slider.name} (${metricLabel})`;
+  }
 
   if (key.startsWith('loss/bad_state_guard/')) {
     return `guard ${humanizeToken(key.slice('loss/bad_state_guard/'.length))}`;
@@ -220,6 +252,7 @@ export const LOSS_SECTION_ORDER = [
   'slider-corr',
   'slider-corr-left',
   'slider-strength',
+  'slider-summary',
   'slider-other',
   'training',
   'guards',
@@ -276,14 +309,22 @@ function sectionForKey(key: string): SectionPlacement {
 
   const slider = parseSliderKey(key);
   if (slider) {
-    if (slider.metric === 'corr') {
+    if (slider.metric === 'corr' || slider.metric === 'corr_raw') {
       return { id: 'slider-corr', label: 'Slider correlation', defaultOpen: true, shortLabel: slider.name };
     }
-    if (slider.metric === 'corr_left') {
+    if (slider.metric === 'corr_left' || slider.metric === 'corr_final') {
       return { id: 'slider-corr-left', label: 'Slider residual', defaultOpen: true, shortLabel: slider.name };
     }
     if (slider.metric === 'strength') {
       return { id: 'slider-strength', label: 'Slider strength', defaultOpen: false, shortLabel: slider.name };
+    }
+    if (!slider.name) {
+      return {
+        id: 'slider-summary',
+        label: 'Slider summary',
+        defaultOpen: true,
+        shortLabel: sliderSummaryLabel(slider.metric),
+      };
     }
     return { id: 'slider-other', label: 'Slider', defaultOpen: false, shortLabel: slider.name };
   }
@@ -396,6 +437,7 @@ const AXIS_GROUPS = {
   corr_left: { id: 'corr_left', label: 'corr_left' },
   strength: { id: 'strength', label: 'strength' },
   slider: { id: 'slider', label: 'slider' },
+  decorr: { id: 'decorr', label: 'decorrelation' },
   lr: { id: 'lr', label: 'lr' },
   norm: { id: 'norm', label: 'norm' },
   guard: { id: 'guard', label: 'guard' },
@@ -421,9 +463,10 @@ export function axisGroupForKey(key: string): AxisGroup {
 
   const slider = parseSliderKey(key);
   if (slider) {
-    if (slider.metric === 'corr') return AXIS_GROUPS.corr;
-    if (slider.metric === 'corr_left') return AXIS_GROUPS.corr_left;
+    if (slider.metric === 'corr' || slider.metric === 'corr_raw') return AXIS_GROUPS.corr;
+    if (slider.metric === 'corr_left' || slider.metric === 'corr_final') return AXIS_GROUPS.corr_left;
     if (slider.metric === 'strength') return AXIS_GROUPS.strength;
+    if (!slider.name) return AXIS_GROUPS.decorr;
     return AXIS_GROUPS.slider;
   }
 
@@ -664,7 +707,7 @@ export function seriesIdentityKey(key: string): string {
   // One trait keeps one colour across correlation, residual, and strength; the
   // metric is told apart by the line dash instead.
   const slider = parseSliderKey(key);
-  if (slider) return `slider-trait:${slider.name}`;
+  if (slider && slider.name) return `slider-trait:${slider.name}`;
   return `key:${key}`;
 }
 
@@ -722,6 +765,8 @@ export function metricDash(metric: string | null): number[] | undefined {
   if (metric === 'reg_consistency_effective') return [2, 2];
   // Slider traits share one colour across metrics, so the metric needs a dash.
   if (metric === 'corr_left') return [6, 3];
+  if (metric === 'corr_raw') return [4, 2];
+  if (metric === 'corr_final') return [2, 2];
   if (metric === 'strength') return [2, 3];
   return undefined;
 }

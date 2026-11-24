@@ -473,6 +473,39 @@ const docs: { [key: string]: ConfigDoc } = {
     ),
     href: '/docs?a=slider-training',
   },
+  'slider.decorrelation_mode': {
+    title: 'Slider Decorrelation Mode',
+    description: (
+      <>
+        How correlated traits are removed from the slider direction.
+        <br />
+        <br />
+        <strong>Auto</strong> (default) uses <strong>Joint</strong> when every trait is a full hold (strength 1 or
+        target 0) and <strong>Iterative</strong> otherwise. <strong>Joint</strong> removes the whole span of trait
+        directions in one solve, so order does not matter and overlapping traits cannot re-contaminate each other.
+        <strong>Iterative</strong> repeats the per-trait correction until the targets settle. <strong>Sequential</strong>{' '}
+        is the original one-pass loop in list order, kept for reproducing older runs.
+        <br />
+        <br />
+        The trainer prints the resolved mode at startup. With Joint, holding two anti-correlated traits no longer
+        restores part of the first one, and two positively overlapping traits no longer over-remove. If two traits are
+        nearly collinear, no mode can separate them; the calibration block names the pair.
+      </>
+    ),
+    href: '/docs?a=decorrelation',
+  },
+  'slider.decorrelation_auto_order': {
+    title: 'Slider Decorrelation Auto-Order',
+    description: (
+      <>
+        Sort correlated traits by measured coupling before applying the <strong>Iterative</strong> solver, instead of
+        using the list order. This removes the need to hand-order traits. It has no effect in <strong>Joint</strong>{' '}
+        mode, which ignores order, or in <strong>Sequential</strong> mode, which always uses the list order so it can
+        reproduce older runs exactly.
+      </>
+    ),
+    href: '/docs?a=decorrelation',
+  },
   'datasets.slider_traits': {
     title: 'Dataset Slider Traits',
     description: (
@@ -505,7 +538,9 @@ const docs: { [key: string]: ConfigDoc } = {
         removes half, greater than 1 over-removes and pushes the trait the other way, and a negative value amplifies
         the correlation. In <strong>Push</strong> mode it is a signed offset relative to the slider direction&apos;s
         magnitude. The <strong>corr</strong> and <strong>corr_left</strong> log lines show the before and after cosine
-        so you can see whether the trait was coupled and whether the term worked. This is ignored for a trait that sets{' '}
+        so you can see whether the trait was coupled and whether the term worked. In Auto, Iterative, and Joint, a
+        fixed strength is converted once into a target from the uncorrected coupling, so <code>0.5</code> removes half
+        of the original coupling even when several traits overlap. This is ignored for a trait that sets{' '}
         <strong>Target Correlation</strong>.
       </>
     ),
