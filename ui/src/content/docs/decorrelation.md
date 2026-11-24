@@ -46,7 +46,7 @@ For a partial hold, `strength: 0.5` means "remove half of the coupling measured 
 
 If you want a specific residual instead of a guessed fraction, set `target_correlation`. `0` is a full hold, `0.05` leaves 5%, and a negative value over-removes.
 
-`push` is different: it adds a signed offset along the trait direction. Pushes are applied once, after the holds, so a later hold cannot remove them. Fixed-strength pushes simply add, so two overlapping pushes give the sum and two opposite pushes cancel.
+`push` is different: it adds a signed offset along the trait direction. In the newer modes pushes are applied once, after the holds, so a later hold cannot remove them; `sequential` keeps the original list-order interleaving. Fixed-strength pushes simply add, so two overlapping pushes give the sum and two opposite pushes cancel.
 
 ## Positive and negative overlap
 
