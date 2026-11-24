@@ -4,6 +4,29 @@ export const CHANGELOG_REPO_URL = 'https://github.com/laakmann/ai-toolkit';
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    id: 'loss-graph-grouped-series',
+    title: 'The loss graph groups its series and gives like counters their own axis',
+    summary:
+      'A run with many datasets or slider traits no longer produces one long flat series list. Keys are grouped by metric family with short chips, the list lives in a scrollable drawer, and a new By metric axis mode scales losses together while keeping corr, residual, strength, and lr apart.',
+    bullets: [
+      'Series are grouped into Global loss, Loss terms, Dataset loss, Dataset raw and reg consistency, Slider correlation, residual and strength, Training, Guards, and Other. Chips show only the dataset or trait name, because the section already carries the metric.',
+      'Each section has All / None / Only and a visible/total count, and the drawer has a filter plus Raw/Aux visibility toggles.',
+      'The series list is a right-hand drawer on desktop and a bottom sheet on mobile, with its own scroll, so it can no longer be clipped or squeeze the chart.',
+      'Y axis now has three modes: Per series, Shared, and By metric. By metric shares one axis across every loss key and keeps corr, corr_left, strength, lr, guard, and reg consistency separate.',
+      'The Series and Controls toggles live in the graph header; Controls collapses the display panel so the chart fills the card.',
+      'The MA window and plot stride widgets are compact (explanations moved to tooltips), and the Legend toggle starts off below md to give the chart more height.',
+      'A slider trait now keeps one colour across correlation, residual, and strength; the metric is distinguished by the line dash.',
+    ],
+    date: '2026-11-24',
+    kind: 'feature',
+    area: 'ui',
+    commits: ['8bc592e3'],
+    where: [
+      { label: 'Job → Loss Graph', href: '/jobs' },
+      { label: 'Documents → Reading the loss graph', href: '/docs?a=loss-graph' },
+    ],
+  },
+  {
     id: 'slider-per-dataset-traits',
     title: 'Slider decorrelation can follow the dataset, and correlated traits have room to breathe',
     summary:
