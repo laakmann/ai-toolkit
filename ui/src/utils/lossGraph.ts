@@ -172,7 +172,9 @@ export function formatLossSeriesLabel(key: string, variant: LossSeriesVariant): 
     return parts.length ? `${base} (${parts.join(', ')})` : base;
   }
 
-  return formatLossKeyLabel(key);
+  const base = formatLossKeyLabel(key);
+  const suffix = variant === 'trend' ? 'trend' : variant === 'points' ? 'points' : variant === 'ma' ? 'MA' : '';
+  return suffix ? `${base} (${suffix})` : base;
 }
 
 /**

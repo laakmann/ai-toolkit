@@ -57,6 +57,13 @@ test('series labels distinguish metric and rendered variant', () => {
     '#1 my-data (raw, points)',
   );
   assert.equal(formatLossSeriesLabel('loss/loss', 'trend'), 'loss (trend)');
+  // Non-dataset keys need the variant too, or the trend overlay in EMA mode
+  // shows up under the same legend label as the smoothed line.
+  assert.equal(formatLossSeriesLabel('learning_rate', 'trend'), 'lr (trend)');
+  assert.equal(
+    formatLossSeriesLabel('slider/corr_left/eyebrows', 'ma'),
+    'eyebrows (corr_left) (MA)',
+  );
 });
 
 test('dataset variants share one colour identity', () => {
