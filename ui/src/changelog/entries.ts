@@ -4,6 +4,29 @@ export const CHANGELOG_REPO_URL = 'https://github.com/laakmann/ai-toolkit';
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    id: 'slider-per-dataset-traits',
+    title: 'Slider decorrelation can follow the dataset, and correlated traits have room to breathe',
+    summary:
+      'A mixed dataset no longer forces every correlated trait onto every image. `slider.per_dataset_traits` lets each dataset select the traits that are legible in its crops, so a wide frame stops contributing a noise direction to a trait hold. The Slider section also moved out of the narrow top column into a full-width section with one row per trait and reorder controls.',
+    bullets: [
+      '`slider.per_dataset_traits: true` makes a dataset\'s `slider_traits` list decide which correlated traits apply to its images. Unset means all traits, `[]` means none, and a list means only those. Off by default, so existing jobs behave exactly as before.',
+      'A trait that no image in the batch carries is dropped for that step, which removes its two frozen rows as well — a small VRAM win on mixed batches.',
+      '`slider/corr` and `slider/corr_left` are averaged over the items a trait applies to, so a mixed batch no longer blends a legible crop with a frame that has no trait. The trainer warns at startup about unknown names, unnamed traits, and traits no dataset selects.',
+      'The Slider section is now a full-width card between the top columns and Training, with the scalar fields laid out in columns instead of one tall stack.',
+      'Each correlated trait is a row with **up/down** buttons. Order is part of the config: each hold is projected out of the already-corrected direction, so the trait applied last is removed most completely.',
+      'Documents gains "Order matters" and "Per-dataset traits" in the slider article, plus a "Mix tight crops with wider frames" recipe under cropping.',
+    ],
+    date: '2026-11-24',
+    kind: 'feature',
+    area: 'training',
+    commits: ['3d45c30f'],
+    configKeys: ['slider.per_dataset_traits', 'datasets[].slider_traits'],
+    where: [
+      { label: 'New Job → Slider', href: '/jobs/new' },
+      { label: 'Documents → Slider training', href: '/docs?a=slider-training' },
+    ],
+  },
+  {
     id: 'slider-frozen-chunking',
     title: 'Slider correlated traits no longer force the whole frozen pass into one forward',
     summary:

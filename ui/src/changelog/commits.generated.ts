@@ -5,12 +5,14 @@ import type { ChangelogCommit, ChangelogRange } from './types';
 export const CHANGELOG_BASE: ChangelogRange = {
   baseCommit: "4a7f28532ed6fe81d9f8c00718878bb3b8739015",
   baseVersion: "0.13.42",
-  headCommit: "53d941344e17370ab660ce2a2e94ade9e13d7a4f",
+  headCommit: "3d45c30f8aa3c17589856d20d17e696c3f018cba",
   branch: "test",
   generatedAt: "2026-11-24",
 };
 
 export const CHANGELOG_COMMITS: ChangelogCommit[] = [
+  { hash: "3d45c30f8aa3c17589856d20d17e696c3f018cba", shortHash: "3d45c30f", date: "2026-11-24", type: "feat", scope: "slider", subject: "per-dataset correlated traits and a full-width trait editor" },
+  { hash: "d22faea4828f1dacd0aac87790e4dc11acb81cd0", shortHash: "d22faea4", date: "2026-11-24", type: "chore", scope: "changelog", subject: "note the AdvancedPromptEmbeds slider fix" },
   { hash: "53d941344e17370ab660ce2a2e94ade9e13d7a4f", shortHash: "53d94134", date: "2026-11-24", type: "fix", scope: "slider", subject: "support AdvancedPromptEmbeds when chunking the frozen pass" },
   { hash: "09bce6da39ee1d7ddc2775cb78a7810f9109bd8d", shortHash: "09bce6da", date: "2026-11-24", type: "chore", scope: "changelog", subject: "record the slider frozen-pass chunking" },
   { hash: "b56d8a75dc2da7f93d0acd2c3403598c4b3b1919", shortHash: "b56d8a75", date: "2026-11-24", type: "feat", scope: "slider", subject: "cap frozen-pass VRAM by chunking prompt groups" },
