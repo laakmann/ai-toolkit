@@ -396,6 +396,8 @@ export interface SliderConfig {
   negative_prompt?: string;
   target_class?: string;
   anchor_class?: string | null;
+  /** Prompt groups per frozen forward; unset runs them all at once. */
+  frozen_chunk_groups?: number | null;
   correlated_traits?: CorrelatedTraitConfig[];
 }
 

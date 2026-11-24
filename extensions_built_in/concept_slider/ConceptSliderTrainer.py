@@ -44,6 +44,16 @@ class ConceptSliderTrainerConfig:
         self.negative_prompt: str = kwargs.get("negative_prompt", "")
         self.target_class: str = kwargs.get("target_class", "")
         self.anchor_class: Optional[str] = kwargs.get("anchor_class", None)
+        # Prompt groups pushed through the frozen model per forward. Each group
+        # is one row per batch item, so this caps the frozen-pass peak. The pass
+        # is the only part of a step whose memory grows with the trait count
+        # (two rows per trait). None/0 keeps the current single batched call.
+        frozen_chunk_groups = kwargs.get("frozen_chunk_groups", None)
+        self.frozen_chunk_groups: Optional[int] = (
+            None
+            if frozen_chunk_groups in (None, 0)
+            else max(1, int(frozen_chunk_groups))
+        )
         correlated_traits = kwargs.get("correlated_traits", []) or []
         if isinstance(correlated_traits, dict):
             correlated_traits = [correlated_traits]
@@ -66,6 +76,32 @@ def norm_like_tensor(tensor: torch.Tensor, target: torch.Tensor) -> torch.Tensor
         tensor_std + 1e-8
     ) * target_std + target_mean
     return normalized_tensor
+
+
+def slice_prompt_embeds(
+    prompt_embeds: PromptEmbeds, begin: int, end: int
+) -> PromptEmbeds:
+    """Return rows ``[begin:end]`` of an already-concatenated PromptEmbeds.
+
+    Slicing one global concatenation keeps the padding identical to the
+    unchunked path, which matters for text encoders that pad to a batch max.
+    """
+    text = prompt_embeds.text_embeds
+    if isinstance(text, (list, tuple)):
+        text = [t[begin:end] for t in text]
+    else:
+        text = text[begin:end]
+    pooled = prompt_embeds.pooled_embeds
+    if pooled is not None:
+        pooled = pooled[begin:end]
+    mask = prompt_embeds.attention_mask
+    if isinstance(mask, (list, tuple)):
+        mask = [m[begin:end] for m in mask]
+    elif mask is not None:
+        mask = mask[begin:end]
+    sliced = PromptEmbeds([text, pooled])
+    sliced.attention_mask = mask
+    return sliced
 
 
 def solve_decorrelation_strength(
@@ -231,6 +267,12 @@ class ConceptSliderTrainer(DiffusionTrainer):
                     f"for decorrelation: {names}"
                 )
 
+            if self.slider.frozen_chunk_groups:
+                self.print(
+                    f"Frozen prompt pass chunked at "
+                    f"{self.slider.frozen_chunk_groups} prompt group(s) per forward."
+                )
+
         # call parent
         super().hook_before_train_loop()
 
@@ -325,15 +367,35 @@ class ConceptSliderTrainer(DiffusionTrainer):
                 combo_embeds_list.append(trait_negative)
             num_embeds = len(combo_embeds_list)
             combo_embeds = concat_prompt_embeds(combo_embeds_list)
-
-            # do them in one batch, VRAM should handle it since we are no grad
-            combo_pred = self.sd.predict_noise(
-                latents=torch.cat([noisy_latents] * num_embeds, dim=0),
-                conditional_embeddings=combo_embeds,
-                timestep=torch.cat([timesteps] * num_embeds, dim=0),
-                guidance_scale=1.0,
-                guidance_embedding_scale=1.0,
-                batch=batch,
+            # Run the frozen prompt pass in chunks to cap activation memory.
+            # The UNet forward is per-sample (GroupNorm and attention do not mix
+            # across the batch), so chunked and batched predictions are equal up
+            # to kernel nondeterminism. This trades a little throughput for a
+            # peak that does not grow with the trait count.
+            chunk_groups = getattr(self.slider, "frozen_chunk_groups", None)
+            if not chunk_groups or chunk_groups >= num_embeds:
+                chunk_groups = num_embeds
+            combo_preds = []
+            for start in range(0, num_embeds, chunk_groups):
+                rows = min(chunk_groups, num_embeds - start)
+                begin = start * batch_size
+                end = begin + rows * batch_size
+                combo_preds.append(
+                    self.sd.predict_noise(
+                        latents=torch.cat([noisy_latents] * rows, dim=0),
+                        conditional_embeddings=slice_prompt_embeds(
+                            combo_embeds, begin, end
+                        ),
+                        timestep=torch.cat([timesteps] * rows, dim=0),
+                        guidance_scale=1.0,
+                        guidance_embedding_scale=1.0,
+                        batch=batch,
+                    )
+                )
+            combo_pred = (
+                combo_preds[0]
+                if len(combo_preds) == 1
+                else torch.cat(combo_preds, dim=0)
             )
 
             combo_pred_chunks = combo_pred.chunk(num_embeds, dim=0)

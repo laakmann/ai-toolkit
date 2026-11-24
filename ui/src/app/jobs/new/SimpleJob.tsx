@@ -749,6 +749,21 @@ export default function SimpleJob({
                 min={0}
                 placeholder="1.0"
               />
+              <NumberInput
+                label="Frozen Chunk Size"
+                docKey="slider.frozen_chunk_groups"
+                value={jobConfig.config.process[0].slider?.frozen_chunk_groups ?? null}
+                onChange={value =>
+                  setJobConfig(value ?? null, 'config.process[0].slider.frozen_chunk_groups')
+                }
+                min={1}
+                allowEmpty
+                placeholder="all"
+              />
+              <div className="text-xs text-gray-500 -mt-2">
+                Prompt groups per frozen forward. Each group is one image per batch item, and every
+                correlated trait adds two groups. Blank runs them all at once; set 1-2 when VRAM is tight.
+              </div>
               <FormGroup label="Correlated Traits" docKey="slider.correlated_traits" className="pt-2">
                 <div className="text-xs text-gray-500">
                   Optional prompt pairs for traits that move with the slider. <strong>Hold</strong> removes the

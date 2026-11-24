@@ -124,7 +124,20 @@ Two checks decide which one it is:
 
 ### Cost
 
-Text encoding is once per trait at startup. Each step adds two frozen UNet predictions per trait, batched with the existing frozen pass; there is no extra LoRA pass, no extra backward, and the projection math is negligible. The frozen rows are the cost to watch: a few traits is a small fraction of step time and VRAM, but the frozen batch grows linearly with the trait count. Keep the list short, and lower the batch size if VRAM is tight.
+Text encoding is once per trait at startup. Each step adds two frozen UNet predictions per trait, batched with the existing frozen pass; there is no extra LoRA pass, no extra backward, and the projection math is negligible.
+
+The cost to watch is **VRAM**, not time. The frozen pass is `4 + 2N` rows per batch item (`positive`, `target_class`, `negative`, `anchor`, plus two per trait), and it grows linearly with the trait count. At batch size 1 it is usually the largest single allocation in the step, because the training pass is only two rows. A few traits is a small fraction of step time but a real increase in peak memory.
+
+`slider.frozen_chunk_groups` caps that peak by running the frozen pass in chunks of prompt groups:
+
+```yaml
+slider:
+  frozen_chunk_groups: 2   # blank/unset runs every group in one forward
+```
+
+Each group is one image per batch item, so `2` means at most `2 × batch_size` images per forward. The math is unchanged: the UNet forward is per-sample, so chunked and batched predictions agree up to kernel nondeterminism. You trade a few percent of step time for a peak that does not grow with the trait count. Set `1` when you are just over the line; leave it unset when you have headroom.
+
+If the OOM is intermittent, check whether it lands on a sampling step (`sample_every`, default 100) or a save step before blaming the trait count. Those run a full generation or checkpoint write and spike on their own.
 
 The decorrelation is still a linear, per-timestep approximation: if the two directions are nearly collinear, removing the trait also removes most of the slider. The trainer skips the decorrelation for that batch item rather than training on a degenerate target, but that is a signal that the base model does not separate the traits. A text slider cannot create separation from nothing.
 

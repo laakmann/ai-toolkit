@@ -20,8 +20,9 @@ from extensions_built_in.concept_slider.ConceptSliderTrainer import (
     ConceptSliderTrainer,
     ConceptSliderTrainerConfig,
     CorrelatedTraitConfig,
+    slice_prompt_embeds,
 )
-from toolkit.prompt_utils import PromptEmbeds
+from toolkit.prompt_utils import PromptEmbeds, concat_prompt_embeds
 
 LATENT_SHAPE = (4, 8, 8)
 EMBED_DIM = LATENT_SHAPE[0] * LATENT_SHAPE[1] * LATENT_SHAPE[2]
@@ -46,6 +47,7 @@ class FakeSD:
         self.training_calls = 0
         self.frozen_calls = 0
         self.frozen_rows = None
+        self.frozen_rows_list = []
 
     def predict_noise(
         self,
@@ -63,6 +65,7 @@ class FakeSD:
             return out + self.param
         self.frozen_calls += 1
         self.frozen_rows = rows
+        self.frozen_rows_list.append(rows)
         return out.detach()
 
 
@@ -93,6 +96,7 @@ def make_trainer(
     strength=1.0,
     target_correlation=None,
     strength_range=None,
+    frozen_chunk_groups=None,
 ):
     trainer = object.__new__(ConceptSliderTrainer)
     trainer.train_config = SimpleNamespace(
@@ -100,7 +104,11 @@ def make_trainer(
         blank_prompt_preservation=False,
         blank_prompt_preservation_multiplier=1.0,
     )
-    trainer.slider = SimpleNamespace(guidance_strength=1.0, anchor_strength=0.5)
+    trainer.slider = SimpleNamespace(
+        guidance_strength=1.0,
+        anchor_strength=0.5,
+        frozen_chunk_groups=frozen_chunk_groups,
+    )
     trainer.anchor_class = None
     trainer.anchor_class_embeds = None
     trainer.positive_prompt_embeds = embeds(vector((0, 1.0)))
@@ -313,6 +321,58 @@ def test_empty_trait_list_is_a_noop():
     print("  PASS test_empty_trait_list_is_a_noop")
 
 
+def test_chunking_splits_frozen_pass():
+    trainer = make_trainer("eyebrows", frozen_chunk_groups=1)
+    run_loss(trainer)
+    # 3 base prompts + 2 trait prompts = 5 groups, one call each.
+    assert len(trainer.sd.frozen_rows_list) == 5, trainer.sd.frozen_rows_list
+    assert all(rows == 2 for rows in trainer.sd.frozen_rows_list)
+    print("  PASS test_chunking_splits_frozen_pass")
+
+
+def test_chunking_matches_unchunked():
+    plain = make_trainer("eyebrows")
+    chunked = make_trainer("eyebrows", frozen_chunk_groups=2)
+    run_loss(plain)
+    run_loss(chunked)
+    for key in ("slider/corr/eyebrows", "slider/corr_left/eyebrows"):
+        assert abs(plain.additional_logs[key] - chunked.additional_logs[key]) < 1e-6
+    print("  PASS test_chunking_matches_unchunked")
+
+
+def test_chunking_larger_than_prompts_is_one_call():
+    trainer = make_trainer("eyebrows", frozen_chunk_groups=99)
+    run_loss(trainer)
+    assert len(trainer.sd.frozen_rows_list) == 1, trainer.sd.frozen_rows_list
+    assert trainer.sd.frozen_rows_list[0] == 10  # 5 groups * batch 2
+    print("  PASS test_chunking_larger_than_prompts_is_one_call")
+
+
+def test_config_parses_frozen_chunk_groups():
+    default = ConceptSliderTrainerConfig()
+    assert default.frozen_chunk_groups is None, default.frozen_chunk_groups
+    zero = ConceptSliderTrainerConfig(frozen_chunk_groups=0)
+    assert zero.frozen_chunk_groups is None, zero.frozen_chunk_groups
+    one = ConceptSliderTrainerConfig(frozen_chunk_groups=1)
+    assert one.frozen_chunk_groups == 1, one.frozen_chunk_groups
+    print("  PASS test_config_parses_frozen_chunk_groups")
+
+
+def test_slice_prompt_embeds_preserves_global_padding():
+    # One prompt of length 1, one of length 3; the global concat pads to 3.
+    short = PromptEmbeds(torch.zeros(1, 1, EMBED_DIM))
+    long = PromptEmbeds(torch.zeros(1, 3, EMBED_DIM))
+    combo = concat_prompt_embeds([short, long])
+    assert combo.text_embeds.shape[1] == 3
+    first = slice_prompt_embeds(combo, 0, 1)
+    # A chunk must keep the global padding, not re-pad to its own max.
+    assert first.text_embeds.shape[1] == 3, first.text_embeds.shape
+    assert torch.equal(first.text_embeds, combo.text_embeds[0:1])
+    second = slice_prompt_embeds(combo, 1, 2)
+    assert torch.equal(second.text_embeds, combo.text_embeds[1:2])
+    print("  PASS test_slice_prompt_embeds_preserves_global_padding")
+
+
 if __name__ == "__main__":
     test_hold_strength_one_removes_component()
     test_hold_strength_zero_is_noop()
@@ -329,4 +389,9 @@ if __name__ == "__main__":
     test_collinear_hold_falls_back()
     test_config_accepts_list_and_single_dict()
     test_empty_trait_list_is_a_noop()
+    test_chunking_splits_frozen_pass()
+    test_chunking_matches_unchunked()
+    test_chunking_larger_than_prompts_is_one_call()
+    test_config_parses_frozen_chunk_groups()
+    test_slice_prompt_embeds_preserves_global_padding()
     print("All slider decorrelation tests passed.")

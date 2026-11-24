@@ -424,6 +424,20 @@ const docs: { [key: string]: ConfigDoc } = {
     ),
     href: '/docs?a=slider-training',
   },
+  'slider.frozen_chunk_groups': {
+    title: 'Slider Frozen Chunk Size',
+    description: (
+      <>
+        How many prompt groups to push through the frozen model per forward. The frozen pass is{' '}
+        <strong>4 + 2N</strong> rows per batch item (positive, target class, negative, anchor, plus two per correlated
+        trait), and at batch size 1 it is usually the largest allocation in the step. Each group is one image per
+        batch item, so lowering this caps the peak without changing the training pass or the math; the UNet forward is
+        per-sample, so chunked and batched predictions match. Blank runs every group in one call. Set 1-2 when VRAM is
+        tight; the cost is a few percent of step time, not quality.
+      </>
+    ),
+    href: '/docs?a=slider-training',
+  },
   'slider.correlated_traits': {
     title: 'Slider Correlated Traits',
     description: (
