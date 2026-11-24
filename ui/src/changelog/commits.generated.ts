@@ -5,12 +5,15 @@ import type { ChangelogCommit, ChangelogRange } from './types';
 export const CHANGELOG_BASE: ChangelogRange = {
   baseCommit: "4a7f28532ed6fe81d9f8c00718878bb3b8739015",
   baseVersion: "0.13.42",
-  headCommit: "e3b116505f233f95ff8cac7f81a72dc401981a3c",
+  headCommit: "8b5de57f72b2abbfddaca263b070ee56e0eaa410",
   branch: "test",
   generatedAt: "2026-11-24",
 };
 
 export const CHANGELOG_COMMITS: ChangelogCommit[] = [
+  { hash: "8b5de57f72b2abbfddaca263b070ee56e0eaa410", shortHash: "8b5de57f", date: "2026-11-24", type: "feat", scope: "slider", subject: "log shift magnitude and delivery metrics" },
+  { hash: "0d6299e63d4061d0668fe4bdfde50810ab55fab4", shortHash: "0d6299e6", date: "2026-11-24", type: "docs", scope: "slider", subject: "clarify push ordering in the decorrelation article" },
+  { hash: "170c5653e8623ac21918e366c2d0b60344ae545e", shortHash: "170c5653", date: "2026-11-24", type: "chore", scope: "changelog", subject: "reference the decorrelation convergence fix" },
   { hash: "e3b116505f233f95ff8cac7f81a72dc401981a3c", shortHash: "e3b11650", date: "2026-11-24", type: "fix", scope: "slider", subject: "treat an already-satisfied target as converged" },
   { hash: "ec3ca23daf612af31b7fad55bc6090df5a49c524", shortHash: "ec3ca23d", date: "2026-11-24", type: "chore", scope: "changelog", subject: "record the decorrelation solver modes" },
   { hash: "f979f2abca52fab3ef04808b748f5c94a26ff913", shortHash: "f979f2ab", date: "2026-11-24", type: "feat", scope: "slider", subject: "decorrelation solver modes, diagnostics, and calibration" },
