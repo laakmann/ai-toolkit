@@ -5,12 +5,16 @@ import type { ChangelogCommit, ChangelogRange } from './types';
 export const CHANGELOG_BASE: ChangelogRange = {
   baseCommit: "4a7f28532ed6fe81d9f8c00718878bb3b8739015",
   baseVersion: "0.13.42",
-  headCommit: "a9586e3ecd9fbb92d1ccd7e920db6bb4d24a6d6b",
+  headCommit: "0f0cebfc71780d904a7cda3bc9366f4e3c46cedc",
   branch: "test",
   generatedAt: "2026-11-23",
 };
 
 export const CHANGELOG_COMMITS: ChangelogCommit[] = [
+  { hash: "0f0cebfc71780d904a7cda3bc9366f4e3c46cedc", shortHash: "0f0cebfc", date: "2026-11-23", type: "feat", scope: "slider", subject: "target a residual correlation instead of a strength" },
+  { hash: "4ae799d160a424f479bd8ab30742be2abb4e1033", shortHash: "4ae799d1", date: "2026-11-23", type: "docs", scope: "slider", subject: "explain when hold needs a larger strength" },
+  { hash: "d1d3cb1690250b2b175824bb4facb1162c367ec2", shortHash: "d1d3cb16", date: "2026-11-23", type: "docs", scope: "slider", subject: "explain decorrelation logs and cost" },
+  { hash: "55222ad4e8de9e4c4d4c98aee7b4cb5635b91495", shortHash: "55222ad4", date: "2026-11-23", type: "chore", scope: "changelog", subject: "record the slider decorrelation and BPP commit" },
   { hash: "a9586e3ecd9fbb92d1ccd7e920db6bb4d24a6d6b", shortHash: "a9586e3e", date: "2026-11-23", type: "feat", scope: "slider", subject: "add correlated-trait decorrelation and wire up BPP" },
   { hash: "6a7ca6c5d299ec0242abdb5e1090ebd12cede930", shortHash: "6a7ca6c5", date: "2026-11-21", type: "chore", scope: "changelog", subject: "note bulk queue clearing during a run" },
   { hash: "290199c0a032f546c16d57e2e3de671773c0c344", shortHash: "290199c0", date: "2026-11-21", type: "fix", scope: "evaluate", subject: "clear pending queue items while a run is active" },

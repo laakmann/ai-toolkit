@@ -4,6 +4,31 @@ export const CHANGELOG_REPO_URL = 'https://github.com/laakmann/ai-toolkit';
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    id: 'slider-target-correlation',
+    title: 'Slider correlated traits can target a residual correlation instead of a strength',
+    summary:
+      'Instead of guessing a hold/push strength, a correlated trait can ask for the residual cosine it wants. The trainer inverts the exact relationship between strength and residual, per batch item, so the target is hit without feedback, a running average, or extra model passes.',
+    bullets: [
+      '`slider.correlated_traits[].target_correlation` sets the signed residual cosine: `0` fully removes the coupled component (same as `strength: 1`), `0.05` leaves 5%, and a negative value over-removes. It takes precedence over `strength`.',
+      'The strength is solved in closed form each step, so it adapts to coupling that changes with the latent, timestep, and batch item instead of over- and under-correcting with one fixed value.',
+      'A same-signed target the coupling already satisfies is left alone rather than amplified, and an optional `strength_range: [min, max]` clamps the solved value (defaults `[0, 2]` for hold, `[-2, 2]` for push).',
+      'The trainer logs `slider/strength/<name>` alongside the existing `corr` and `corr_left`, so you can see the solved multiplier and whether it hit a clamp.',
+      'The New Job → Concept Slider card has a **Target Correlation** field per correlated trait; leave it blank to keep using Strength.',
+    ],
+    date: '2026-11-23',
+    kind: 'feature',
+    area: 'training',
+    commits: ['0f0cebfc'],
+    configKeys: [
+      'slider.correlated_traits.target_correlation',
+      'slider.correlated_traits.strength_range',
+    ],
+    where: [
+      { label: 'New Job → Concept Slider', href: '/jobs/new' },
+      { label: 'Documents → Slider training', href: '/docs?a=slider-training' },
+    ],
+  },
+  {
     id: 'slider-bpp-and-controls',
     title:
       'Slider training gains a working Blank Prompt Preservation term, a separated loss graph, and Guidance/Anchor strength controls',
