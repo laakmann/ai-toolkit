@@ -19,6 +19,21 @@ class CorrelatedTraitConfig:
         self.mode: str = kwargs.get("mode", "hold") or "hold"
         strength = kwargs.get("strength", 1.0)
         self.strength: float = float(1.0 if strength is None else strength)
+        # When set, the per-step strength is solved so the residual cosine
+        # between the slider and trait directions equals this value. `strength`
+        # is ignored for that trait in that case.
+        target_correlation = kwargs.get("target_correlation", None)
+        self.target_correlation: Optional[float] = (
+            None if target_correlation is None else float(target_correlation)
+        )
+        # Optional (min, max) clamp on the solved strength. Defaults are chosen
+        # per mode in solve_decorrelation_strength when left unset.
+        strength_range = kwargs.get("strength_range", None)
+        if strength_range is None:
+            self.strength_range = None
+        else:
+            low, high = strength_range
+            self.strength_range = (float(low), float(high))
 
 
 class ConceptSliderTrainerConfig:
@@ -51,6 +66,57 @@ def norm_like_tensor(tensor: torch.Tensor, target: torch.Tensor) -> torch.Tensor
         tensor_std + 1e-8
     ) * target_std + target_mean
     return normalized_tensor
+
+
+def solve_decorrelation_strength(
+    cosine: torch.Tensor,
+    target: float,
+    mode: str,
+    strength_range=None,
+) -> torch.Tensor:
+    """Solve for the per-item strength that gives a target residual cosine.
+
+    ``cosine`` is the signed cosine between the slider direction and the trait
+    direction before correction, one value per batch item. The residual cosine
+    is an analytic function of the strength:
+
+        hold: corr(s) = r * (1 - s) / sqrt(1 - r^2 * (2s - s^2))
+        push: corr(s) = (r + s) / sqrt(1 + 2 * r * s + s^2)
+
+    Inverting each gives the closed form used here, so a target is hit exactly
+    without feedback, a running average, or a controller. ``strength_range``
+    bounds the result; when it is None a conservative default is used per mode.
+    """
+    r = cosine.float()
+    t = float(target)
+    is_push = str(mode).lower() == "push"
+    eps = 1e-6
+    zero = torch.zeros_like(r)
+
+    # A target of +/-1 is fully coupled or fully inverted; neither is a useful
+    # residual to solve for, so leave the direction alone.
+    if abs(t) >= 1.0 - eps:
+        return zero
+
+    # sqrt((1 - r^2) / (1 - t^2)), guarded against round-off outside [0, 1].
+    factor = ((1.0 - r * r).clamp_min(0.0) / max(1.0 - t * t, eps)).sqrt()
+
+    if is_push:
+        strength = -r + t * factor
+    else:
+        r_safe = torch.where(r.abs() < eps, torch.full_like(r, eps), r)
+        strength = 1.0 - (t / r_safe) * factor
+        # If the coupling is already at or below a same-signed target, there is
+        # nothing to remove. Do not amplify it into an overshoot.
+        same_sign = (r * t) >= 0
+        already_within = same_sign & (r.abs() <= abs(t) + eps)
+        strength = torch.where(already_within, zero, strength)
+
+    if strength_range is None:
+        low, high = (-2.0, 2.0) if is_push else (0.0, 2.0)
+    else:
+        low, high = strength_range
+    return strength.clamp(min=float(low), max=float(high))
 
 
 class ConceptSliderTrainer(DiffusionTrainer):
@@ -349,16 +415,34 @@ class ConceptSliderTrainer(DiffusionTrainer):
                     )
                     cosine = projection.squeeze(1) / current_norm
 
-                    if str(trait.mode).lower() == "push":
+                    mode = str(trait.mode).lower()
+                    target_correlation = getattr(
+                        trait, "target_correlation", None
+                    )
+                    if target_correlation is not None:
+                        strength = solve_decorrelation_strength(
+                            cosine,
+                            target_correlation,
+                            mode,
+                            getattr(trait, "strength_range", None),
+                        ).to(dtype)
+                        self.additional_logs[f"slider/strength/{name}"] = float(
+                            strength.mean().item()
+                        )
+                        strength_view = strength.view(-1, 1, 1, 1)
+                    else:
+                        strength_view = float(trait.strength)
+
+                    if mode == "push":
                         offset = (
-                            float(trait.strength)
+                            strength_view
                             * direction_norm.view(-1, 1, 1, 1)
                             * trait_unit.float()
                         ).to(dtype)
                         positive = positive + offset
                     else:
                         offset = (
-                            float(trait.strength)
+                            strength_view
                             * projection.view(-1, 1, 1, 1)
                             * trait_unit.float()
                         ).to(dtype)

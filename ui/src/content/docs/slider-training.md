@@ -64,6 +64,32 @@ d_slider = d_slider − strength * (d_slider · u) * u
 
 `mode: hold` does the subtraction; `mode: push` adds `strength * ||d_slider|| * u` instead. `strength: 1` removes the coupled component, `0.5` removes half, greater than 1 over-removes and pushes the trait the other way, and a negative value amplifies it.
 
+### Targeting a correlation instead of a strength
+
+A fixed `strength` cannot be right at every step, because the coupling `r = cos(d_slider, d_trait)` changes with the latent, timestep, and batch item. One value that holds a strong step fully will barely touch a weak one. If you want a specific residual instead of a guessed multiplier, set `target_correlation` and leave `strength` out:
+
+```yaml
+slider:
+  correlated_traits:
+    - name: eyebrows
+      positive: person with raised eyebrows
+      negative: person with lowered eyebrows
+      mode: hold
+      target_correlation: 0.05
+      # strength_range: [0.0, 2.0]   # optional clamp on the solved strength
+```
+
+The residual cosine is an exact function of the strength, so the trainer inverts it in closed form, per batch item:
+
+```
+hold: s = 1 - (t/r) * sqrt((1 - r^2) / (1 - t^2))
+push: s = -r    +  t * sqrt((1 - r^2) / (1 - t^2))
+```
+
+where `r` is the measured cosine before correction and `t` is the target. `corr_left` then lands on `t` for every item, with no feedback loop, no running average, and no extra model pass. `0` is the same as `strength: 1`; `0.05` leaves 5% of the coupling; a negative target over-removes. If the coupling is already inside a same-signed target, nothing is removed rather than amplifying it into an overshoot. `target_correlation` takes precedence over `strength` for that trait.
+
+The solved value is logged as `slider/strength/<name>`. The `strength_range` clamp defaults to `[0, 2]` for hold and `[-2, 2]` for push, which keeps a negative target from blowing up when the measured coupling is tiny; widen it only if you mean to.
+
 ### Reading the logs
 
 The decorrelation adds two diagnostic series per trait. They are cosines, not losses; they do not train anything by themselves.
@@ -71,7 +97,8 @@ The decorrelation adds two diagnostic series per trait. They are cosines, not lo
 | series | what it is | how to read it |
 | --- | --- | --- |
 | `slider/corr/<name>` | Cosine between the slider direction and the trait direction **before** decorrelation. | Near `0` means the slider barely moves the trait at that step. `0.1–0.3` is weak but real coupling. Above `0.5` is strong. Near `±1` means the directions are nearly collinear and the guard may skip. The sign is the orientation of the trait pair; in `hold` mode it does not matter. |
-| `slider/corr_left/<name>` | Cosine between the corrected slider direction and the trait direction **after** decorrelation. | For `hold` at `strength: 1`, near `0` is the goal. Close to the `corr` value means the correction did not apply. Negative means you over-removed and are now pushing the trait the other way. In `push` mode the sign shows which way the push ended up. |
+| `slider/corr_left/<name>` | Cosine between the corrected slider direction and the trait direction **after** decorrelation. | For `hold` at `strength: 1`, near `0` is the goal. Close to the `corr` value means the correction did not apply. Negative means you over-removed and are now pushing the trait the other way. In `push` mode the sign shows which way the push ended up. With `target_correlation` set, this should land on the target (unless a `strength_range` clamp or the collinear guard intervened). |
+| `slider/strength/<name>` | The strength applied this step, only logged when `target_correlation` is set. | The solved multiplier. Near `0` means the coupling was already within target; a flat value at the `strength_range` limit means the target was out of reach. |
 
 Both are averaged over the batch and sampled at the logging interval, so read the trend rather than a single point. A `corr` near zero is not a failure; it means there was nothing to remove at that step. If `corr_left` stays far from zero while `corr` is large, check that `strength` is not zero and that the two trait prompts actually differ.
 

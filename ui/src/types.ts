@@ -383,6 +383,10 @@ export interface CorrelatedTraitConfig {
   /** hold removes the trait component; push adds a signed offset along it. */
   mode?: 'hold' | 'push';
   strength?: number;
+  /** Signed residual cosine to hit; when set, strength is solved per step. */
+  target_correlation?: number | null;
+  /** Optional [min, max] clamp on the solved strength. */
+  strength_range?: [number, number] | null;
 }
 
 export interface SliderConfig {

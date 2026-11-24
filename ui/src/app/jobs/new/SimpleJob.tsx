@@ -753,8 +753,9 @@ export default function SimpleJob({
                 <div className="text-xs text-gray-500">
                   Optional prompt pairs for traits that move with the slider. <strong>Hold</strong> removes the
                   trait&apos;s component from the learned direction; <strong>Push</strong> adds a signed offset along
-                  it. In Hold mode, strength 1 = hold, &gt;1 = push opposite, &lt;1 = partial, &lt;0 = amplify. In
-                  Push mode it is a signed offset relative to the slider direction.
+                  it. Set <strong>Strength</strong> directly, or set a <strong>Target Correlation</strong> and the
+                  trainer solves the strength each step so the residual coupling lands on that value (0 = fully
+                  removed). Target Correlation takes precedence when both are set.
                 </div>
                 {correlatedTraits.map((trait, i) => (
                   <div key={i} className="rounded border border-gray-800 bg-gray-950/40 p-2 space-y-1">
@@ -826,6 +827,21 @@ export default function SimpleJob({
                         placeholder="1.0"
                       />
                     </div>
+                    <NumberInput
+                      label="Target Correlation (optional)"
+                      docKey="slider.correlated_traits.target_correlation"
+                      value={trait.target_correlation ?? null}
+                      onChange={value =>
+                        setJobConfig(
+                          value,
+                          `config.process[0].slider.correlated_traits[${i}].target_correlation`,
+                        )
+                      }
+                      min={-1}
+                      max={1}
+                      allowEmpty
+                      placeholder="unset (use strength)"
+                    />
                   </div>
                 ))}
                 <button
@@ -834,7 +850,7 @@ export default function SimpleJob({
                     setJobConfig(
                       [
                         ...correlatedTraits,
-                        { name: '', positive: '', negative: '', mode: 'hold', strength: 1.0 },
+                        { name: '', positive: '', negative: '', mode: 'hold', strength: 1.0, target_correlation: null },
                       ],
                       'config.process[0].slider.correlated_traits',
                     )

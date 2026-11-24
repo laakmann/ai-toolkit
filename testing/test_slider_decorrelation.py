@@ -86,7 +86,14 @@ def embeds(vec):
     return PromptEmbeds(vec.view(1, 1, EMBED_DIM))
 
 
-def make_trainer(trait=None, *, mode="hold", strength=1.0):
+def make_trainer(
+    trait=None,
+    *,
+    mode="hold",
+    strength=1.0,
+    target_correlation=None,
+    strength_range=None,
+):
     trainer = object.__new__(ConceptSliderTrainer)
     trainer.train_config = SimpleNamespace(
         dtype="float32",
@@ -115,6 +122,8 @@ def make_trainer(trait=None, *, mode="hold", strength=1.0):
             negative="trait negative",
             mode=mode,
             strength=strength,
+            target_correlation=target_correlation,
+            strength_range=strength_range,
         )
         # d_i = e0 + e1, while d_A = e0, so cos(d_A, d_i) = 1/sqrt(2).
         trainer.correlated_trait_embeds.append(
@@ -169,6 +178,82 @@ def test_push_mode_adds_signed_offset():
     after = trainer.additional_logs["slider/corr_left/eyebrows"]
     assert after < -0.3, after
     print("  PASS test_push_mode_adds_signed_offset")
+
+
+def test_target_zero_matches_full_hold():
+    trainer = make_trainer("eyebrows", target_correlation=0.0)
+    run_loss(trainer)
+    after = trainer.additional_logs["slider/corr_left/eyebrows"]
+    strength = trainer.additional_logs["slider/strength/eyebrows"]
+    assert abs(after) < 1e-5, after
+    assert abs(strength - 1.0) < 1e-5, strength
+    print("  PASS test_target_zero_matches_full_hold")
+
+
+def test_target_partial_lands_on_target():
+    trainer = make_trainer("eyebrows", target_correlation=0.05)
+    run_loss(trainer)
+    after = trainer.additional_logs["slider/corr_left/eyebrows"]
+    assert abs(after - 0.05) < 1e-4, after
+    print("  PASS test_target_partial_lands_on_target")
+
+
+def test_target_above_current_is_noop():
+    current = 1 / math.sqrt(2)
+    trainer = make_trainer("eyebrows", target_correlation=0.9)
+    run_loss(trainer)
+    after = trainer.additional_logs["slider/corr_left/eyebrows"]
+    strength = trainer.additional_logs["slider/strength/eyebrows"]
+    assert abs(after - current) < 1e-5, after
+    assert abs(strength) < 1e-6, strength
+    print("  PASS test_target_above_current_is_noop")
+
+
+def test_target_negative_over_removes():
+    trainer = make_trainer("eyebrows", target_correlation=-0.2)
+    run_loss(trainer)
+    after = trainer.additional_logs["slider/corr_left/eyebrows"]
+    strength = trainer.additional_logs["slider/strength/eyebrows"]
+    assert abs(after + 0.2) < 1e-4, after
+    assert strength > 1.0, strength
+    print("  PASS test_target_negative_over_removes")
+
+
+def test_target_push_mode_lands_on_target():
+    trainer = make_trainer("eyebrows", mode="push", target_correlation=0.0)
+    run_loss(trainer)
+    after = trainer.additional_logs["slider/corr_left/eyebrows"]
+    assert abs(after) < 1e-5, after
+    print("  PASS test_target_push_mode_lands_on_target")
+
+
+def test_target_strength_range_clamps():
+    trainer = make_trainer(
+        "eyebrows", target_correlation=-0.2, strength_range=(0.0, 0.5)
+    )
+    run_loss(trainer)
+    after = trainer.additional_logs["slider/corr_left/eyebrows"]
+    strength = trainer.additional_logs["slider/strength/eyebrows"]
+    assert abs(strength - 0.5) < 1e-5, strength
+    # Clamped short of the negative target, so the residual stays positive.
+    assert after > 0.0, after
+    print("  PASS test_target_strength_range_clamps")
+
+
+def test_target_config_parsing():
+    trait = CorrelatedTraitConfig(
+        positive="a",
+        negative="b",
+        target_correlation=0.1,
+        strength_range=[0.0, 1.5],
+    )
+    assert abs(trait.target_correlation - 0.1) < 1e-9, trait.target_correlation
+    assert trait.strength_range == (0.0, 1.5), trait.strength_range
+
+    plain = CorrelatedTraitConfig(positive="a", negative="b")
+    assert plain.target_correlation is None
+    assert plain.strength_range is None
+    print("  PASS test_target_config_parsing")
 
 
 def test_traits_add_frozen_rows_but_no_lora_pass():
@@ -233,6 +318,13 @@ if __name__ == "__main__":
     test_hold_strength_zero_is_noop()
     test_hold_strength_two_pushes_opposite()
     test_push_mode_adds_signed_offset()
+    test_target_zero_matches_full_hold()
+    test_target_partial_lands_on_target()
+    test_target_above_current_is_noop()
+    test_target_negative_over_removes()
+    test_target_push_mode_lands_on_target()
+    test_target_strength_range_clamps()
+    test_target_config_parsing()
     test_traits_add_frozen_rows_but_no_lora_pass()
     test_collinear_hold_falls_back()
     test_config_accepts_list_and_single_dict()

@@ -461,7 +461,25 @@ const docs: { [key: string]: ConfigDoc } = {
         removes half, greater than 1 over-removes and pushes the trait the other way, and a negative value amplifies
         the correlation. In <strong>Push</strong> mode it is a signed offset relative to the slider direction&apos;s
         magnitude. The <strong>corr</strong> and <strong>corr_left</strong> log lines show the before and after cosine
-        so you can see whether the trait was coupled and whether the term worked.
+        so you can see whether the trait was coupled and whether the term worked. This is ignored for a trait that sets{' '}
+        <strong>Target Correlation</strong>.
+      </>
+    ),
+    href: '/docs?a=slider-training',
+  },
+  'slider.correlated_traits.target_correlation': {
+    title: 'Slider Correlated Trait Target Correlation',
+    description: (
+      <>
+        Instead of guessing <strong>Strength</strong>, ask for a residual coupling and let the trainer solve the
+        strength each step so <strong>corr_left</strong> lands on this value. 0 removes the coupled component
+        completely, 0.05 leaves 5% of it, and a negative value over-removes and pushes the trait the other way. In{' '}
+        <strong>Push</strong> mode it is the resulting cosine. Because the residual is an exact function of the
+        strength, this is solved in closed form per batch item; there is no feedback loop, running average, or extra
+        model pass. When the coupling is already inside a same-signed target, nothing is removed. The optional{' '}
+        <code>strength_range: [min, max]</code> YAML field clamps the solved value (defaults: <code>[0, 2]</code> for
+        hold, <code>[-2, 2]</code> for push). The trainer logs <code>slider/strength/&lt;name&gt;</code> with the
+        derived strength.
       </>
     ),
     href: '/docs?a=slider-training',
