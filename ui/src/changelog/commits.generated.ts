@@ -5,12 +5,14 @@ import type { ChangelogCommit, ChangelogRange } from './types';
 export const CHANGELOG_BASE: ChangelogRange = {
   baseCommit: "4a7f28532ed6fe81d9f8c00718878bb3b8739015",
   baseVersion: "0.13.42",
-  headCommit: "f979f2abca52fab3ef04808b748f5c94a26ff913",
+  headCommit: "e3b116505f233f95ff8cac7f81a72dc401981a3c",
   branch: "test",
   generatedAt: "2026-11-24",
 };
 
 export const CHANGELOG_COMMITS: ChangelogCommit[] = [
+  { hash: "e3b116505f233f95ff8cac7f81a72dc401981a3c", shortHash: "e3b11650", date: "2026-11-24", type: "fix", scope: "slider", subject: "treat an already-satisfied target as converged" },
+  { hash: "ec3ca23daf612af31b7fad55bc6090df5a49c524", shortHash: "ec3ca23d", date: "2026-11-24", type: "chore", scope: "changelog", subject: "record the decorrelation solver modes" },
   { hash: "f979f2abca52fab3ef04808b748f5c94a26ff913", shortHash: "f979f2ab", date: "2026-11-24", type: "feat", scope: "slider", subject: "decorrelation solver modes, diagnostics, and calibration" },
   { hash: "8c2033a5a4e0a7da7f7045f0ca3f384eb1966fc1", shortHash: "8c2033a5", date: "2026-11-24", type: "chore", scope: "ui", subject: "disambiguate loss legend labels for non-dataset series" },
   { hash: "ae55678e3ec237aa845f4211ca9ddafda2a556bf", shortHash: "ae55678e", date: "2026-11-24", type: "chore", scope: "ui", subject: "label the loss graph header toggles" },

@@ -20,7 +20,7 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
     date: '2026-11-24',
     kind: 'feature',
     area: 'slider',
-    commits: ['f979f2ab'],
+    commits: ['f979f2ab', 'e3b11650'],
     where: [
       { label: 'Job → Slider → Decorrelation', href: '/jobs' },
       { label: 'Documents → Decorrelation modes', href: '/docs?a=decorrelation' },
