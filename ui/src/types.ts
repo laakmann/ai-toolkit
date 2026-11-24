@@ -140,6 +140,8 @@ export interface DatasetConfig {
   timestep_type?: string | null;
   min_denoising_steps?: number | null;
   max_denoising_steps?: number | null;
+  /** Concept Slider: names of correlated traits that apply to this dataset. */
+  slider_traits?: string[] | null;
   content_or_style?: string | null;
   timestep_weights?: number[] | null;
   diffusion_loss_weight?: number;
@@ -398,6 +400,8 @@ export interface SliderConfig {
   anchor_class?: string | null;
   /** Prompt groups per frozen forward; unset runs them all at once. */
   frozen_chunk_groups?: number | null;
+  /** Let each dataset's `slider_traits` select which traits apply. Off by default. */
+  per_dataset_traits?: boolean;
   correlated_traits?: CorrelatedTraitConfig[];
 }
 

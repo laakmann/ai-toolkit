@@ -64,6 +64,49 @@ d_slider = d_slider − strength * (d_slider · u) * u
 
 `mode: hold` does the subtraction; `mode: push` adds `strength * ||d_slider|| * u` instead. `strength: 1` removes the coupled component, `0.5` removes half, greater than 1 over-removes and pushes the trait the other way, and a negative value amplifies it.
 
+### Order matters
+
+Traits are applied in list order, and each one is projected out of the **already-corrected** direction:
+
+```
+d1 = d_slider − s1 * (d_slider · u1) * u1
+d2 = d1      − s2 * (d1      · u2) * u2
+```
+
+If `u1` and `u2` are orthogonal the order is irrelevant. If they are not — which is the case for traits that are correlated with each other, not just with the slider — the result depends on which runs first. The trait applied last is removed most completely, and `slider/corr_left` for a trait is measured immediately after its own correction, not at the end of the chain, so `corr_left` for the first trait looks clean even when a later trait changes the result. In `push` mode the order also changes the magnitude, because each push moves the norm the next projection is divided by.
+
+Practical rule: put the trait most strongly coupled to the slider first, then the rest in decreasing coupling. Reorder with the arrows on each row.
+
+### Per-dataset traits
+
+By default every trait is measured on every image. That is wrong for a mixed dataset, because the coupling is measured per sample from the frozen pass on that sample's latents: a trait that is not legible in an image (a wide frame where the trait is a few pixels, or a crop of a different trait) produces a direction dominated by pose and background, and `hold` then subtracts a small random component from the target.
+
+`slider.per_dataset_traits: true` makes the dataset's `slider_traits` list choose what applies to its images:
+
+```yaml
+slider:
+  per_dataset_traits: true
+  correlated_traits:
+    - name: eyebrows
+      positive: person with raised eyebrows
+      negative: person with lowered eyebrows
+datasets:
+  - folder_path: /data/eyebrows_tight
+    slider_traits: [eyebrows]
+  - folder_path: /data/eyebrows_wide
+    slider_traits: [eyebrows]
+  - folder_path: /data/other_trait
+    slider_traits: []
+```
+
+- `null` / unset: every trait applies (the old behaviour).
+- `[]`: none — for pure slider-coverage images.
+- `[name, ...]`: only those traits.
+
+A trait that no image in a batch carries is dropped for that step, so it also stops costing frozen rows. Diagnostics are averaged over the items the trait applies to, so a mixed batch does not blend a legible crop with an empty frame. Names must match exactly; the trainer warns at startup about unknown names, unnamed traits (which always apply), and traits no dataset selects.
+
+This is the mechanism that makes the mixed dataset in the next section safe.
+
 ### Targeting a correlation instead of a strength
 
 A fixed `strength` cannot be right at every step, because the coupling `r = cos(d_slider, d_trait)` changes with the latent, timestep, and batch item. One value that holds a strong step fully will barely touch a weak one. If you want a specific residual instead of a guessed multiplier, set `target_correlation` and leave `strength` out:
@@ -154,6 +197,26 @@ Cropping can help a lot for local traits and can hurt if done carelessly.
 - **Help:** the trait gets more latent pixels (at 1024 a full-body ear can be a couple of latent pixels), the loss is dominated by the trait region, and a spatially separable confound can be physically excluded.
 - **Hurt:** it changes the domain (you may get a close-up-only slider), can remove context the model needs to identify the trait, and inconsistent framing or zoom changes apparent size — which matters for size traits.
 - **Recipe:** crop to the trait plus minimal identifying context, with a consistent framing, and keep a few uncropped frames so the slider does not become crop-only.
+
+### Mix tight crops with wider frames
+
+A single framing teaches the slider one distance. Cropping out a trait does not just narrow the domain — it also removes the pixels where the coupled trait would have been measured, so a crops-only dataset can look decorrelated in the logs and still drift at wide framing, where the trait occupies far more of the frame than it did in training.
+
+Mix the two instead, as separate datasets so the ratio is explicit:
+
+```yaml
+datasets:
+  - folder_path: /data/trait_tight
+    num_repeats: 1
+    slider_traits: [eyebrows]
+  - folder_path: /data/trait_wide
+    num_repeats: 0.5
+    slider_traits: [eyebrows]
+```
+
+The decorrelation math is already framing-invariant for `hold`: it removes the full projection of the slider direction onto the trait direction, whatever that projection's size, so a tight crop and a wide frame ask for the same thing. The anchor term is what keeps the wide frames from drifting, so keep it on. If you use `push`, prefer `target_correlation` over a fixed `strength` in a mixed set, because a fixed push is a constant magnitude regardless of how much trait is present.
+
+The one rule: every group you mix in must still make the trait legible. A wide frame where the trait is a few pixels is not a wider example of the trait, it is noise for the projection — deselect the trait on that dataset with `slider_traits: []`, or leave the frame out.
 
 ## Timestep bias
 

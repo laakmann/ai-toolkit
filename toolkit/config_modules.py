@@ -1308,6 +1308,16 @@ class DatasetConfig:
         self.clip_image_shuffle_augmentations: bool = kwargs.get('clip_image_shuffle_augmentations', False)
         self.replacements: List[str] = kwargs.get('replacements', [])
         self.loss_multiplier: float = kwargs.get('loss_multiplier', 1.0)
+        # Concept Slider only. Names of the correlated traits that apply to
+        # this dataset's images. None means "all traits" (the default and the
+        # behaviour when slider.per_dataset_traits is off); an empty list means
+        # "no traits", for pure slider-coverage images.
+        slider_traits = kwargs.get('slider_traits', None)
+        if slider_traits is not None:
+            if isinstance(slider_traits, str):
+                slider_traits = [slider_traits]
+            slider_traits = [str(name).strip() for name in slider_traits]
+        self.slider_traits: Union[List[str], None] = slider_traits
         self.diffusion_loss_weight: Union[float, None] = kwargs.get('diffusion_loss_weight', None)
         # Per-dataset override of the diffusion residual metric. None inherits
         # train.loss_type, which is what almost every dataset should do.

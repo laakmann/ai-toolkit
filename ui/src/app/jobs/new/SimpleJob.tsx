@@ -22,7 +22,7 @@ import {
   CreatableSelectInput,
 } from '@/components/formInputs';
 import Card from '@/components/Card';
-import { X, Copy, Wand2, SquareDashed, Info } from 'lucide-react';
+import { X, Copy, Wand2, SquareDashed, Info, ChevronUp, ChevronDown } from 'lucide-react';
 import { openDoc } from '@/components/DocModal';
 import { openUpsamplePromptsModal, toAspectRatio } from '@/components/UpsamplePromptsModal';
 import { openPromptBoxEditor } from '@/components/PromptBoxEditorModal';
@@ -95,6 +95,16 @@ export default function SimpleJob({
   }, [modelArch, jobType]);
 
   const correlatedTraits = jobConfig.config.process[0].slider?.correlated_traits ?? [];
+
+  // Traits are applied in array order and each hold is projected out of the
+  // already-corrected direction, so the order is part of the config.
+  const moveCorrelatedTrait = (from: number, to: number) => {
+    if (to < 0 || to >= correlatedTraits.length) return;
+    const next = [...correlatedTraits];
+    const [moved] = next.splice(from, 1);
+    next.splice(to, 0, moved);
+    setJobConfig(next, 'config.process[0].slider.correlated_traits');
+  };
 
   const isVideoModel = !!(modelArch?.group === 'video');
   const isAudioModel = !!(modelArch?.group === 'audio');
@@ -179,9 +189,6 @@ export default function SimpleJob({
     }
     if (!disableSections.includes('model.quantize')) {
       count += 1; // add quantization card
-    }
-    if (!disableSections.includes('slider')) {
-      count += 1; // add slider card
     }
     return count;
   }, [modelArch, disableSections]);
@@ -695,188 +702,6 @@ export default function SimpleJob({
               </>
             )}
           </Card>
-          {!disableSections.includes('slider') && (
-            <Card title="Slider">
-              <TextInput
-                label="Target Class"
-                docKey="slider.target_class"
-                className=""
-                value={jobConfig.config.process[0].slider?.target_class ?? ''}
-                onChange={value => setJobConfig(value, 'config.process[0].slider.target_class')}
-                placeholder="eg. person"
-              />
-              <TextInput
-                label="Positive Prompt"
-                docKey="slider.positive_prompt"
-                className=""
-                value={jobConfig.config.process[0].slider?.positive_prompt ?? ''}
-                onChange={value => setJobConfig(value, 'config.process[0].slider.positive_prompt')}
-                placeholder="eg. person who is happy"
-              />
-              <TextInput
-                label="Negative Prompt"
-                docKey="slider.negative_prompt"
-                className=""
-                value={jobConfig.config.process[0].slider?.negative_prompt ?? ''}
-                onChange={value => setJobConfig(value, 'config.process[0].slider.negative_prompt')}
-                placeholder="eg. person who is sad"
-              />
-              <TextInput
-                label="Anchor Class"
-                docKey="slider.anchor_class"
-                className=""
-                value={jobConfig.config.process[0].slider?.anchor_class ?? ''}
-                onChange={value => setJobConfig(value, 'config.process[0].slider.anchor_class')}
-                placeholder=""
-              />
-              <div className="text-xs text-gray-500 -mt-2">
-                Blank preserves the unconditional prompt (like Blank Prompt Preservation). Set it to a
-                prompt to hold that concept steady, or to null in YAML to disable the anchor.
-              </div>
-              <NumberInput
-                label="Guidance Strength"
-                docKey="slider.guidance_strength"
-                value={jobConfig.config.process[0].slider?.guidance_strength ?? 3.0}
-                onChange={value => setJobConfig(value ?? 3.0, 'config.process[0].slider.guidance_strength')}
-                min={0}
-                placeholder="3.0"
-              />
-              <NumberInput
-                label="Anchor Strength"
-                docKey="slider.anchor_strength"
-                value={jobConfig.config.process[0].slider?.anchor_strength ?? 1.0}
-                onChange={value => setJobConfig(value ?? 1.0, 'config.process[0].slider.anchor_strength')}
-                min={0}
-                placeholder="1.0"
-              />
-              <NumberInput
-                label="Frozen Chunk Size"
-                docKey="slider.frozen_chunk_groups"
-                value={jobConfig.config.process[0].slider?.frozen_chunk_groups ?? null}
-                onChange={value =>
-                  setJobConfig(value ?? null, 'config.process[0].slider.frozen_chunk_groups')
-                }
-                min={1}
-                allowEmpty
-                placeholder="all"
-              />
-              <div className="text-xs text-gray-500 -mt-2">
-                Prompt groups per frozen forward. Each group is one image per batch item, and every
-                correlated trait adds two groups. Blank runs them all at once; set 1-2 when VRAM is tight.
-              </div>
-              <FormGroup label="Correlated Traits" docKey="slider.correlated_traits" className="pt-2">
-                <div className="text-xs text-gray-500">
-                  Optional prompt pairs for traits that move with the slider. <strong>Hold</strong> removes the
-                  trait&apos;s component from the learned direction; <strong>Push</strong> adds a signed offset along
-                  it. Set <strong>Strength</strong> directly, or set a <strong>Target Correlation</strong> and the
-                  trainer solves the strength each step so the residual coupling lands on that value (0 = fully
-                  removed). Target Correlation takes precedence when both are set.
-                </div>
-                {correlatedTraits.map((trait, i) => (
-                  <div key={i} className="rounded border border-gray-800 bg-gray-950/40 p-2 space-y-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs text-gray-400">Trait {i + 1}</span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setJobConfig(
-                            correlatedTraits.filter((_, idx) => idx !== i),
-                            'config.process[0].slider.correlated_traits',
-                          )
-                        }
-                        className="rounded-full p-1 text-sm text-gray-400 hover:text-red-400"
-                        title="Remove correlated trait"
-                      >
-                        <X />
-                      </button>
-                    </div>
-                    <TextInput
-                      label="Name"
-                      value={trait.name ?? ''}
-                      onChange={value =>
-                        setJobConfig(value, `config.process[0].slider.correlated_traits[${i}].name`)
-                      }
-                      placeholder="eg. eyebrows"
-                    />
-                    <TextInput
-                      label="Positive"
-                      value={trait.positive ?? ''}
-                      onChange={value =>
-                        setJobConfig(value, `config.process[0].slider.correlated_traits[${i}].positive`)
-                      }
-                      placeholder="eg. person with raised eyebrows"
-                    />
-                    <TextInput
-                      label="Negative"
-                      value={trait.negative ?? ''}
-                      onChange={value =>
-                        setJobConfig(value, `config.process[0].slider.correlated_traits[${i}].negative`)
-                      }
-                      placeholder="eg. person with lowered eyebrows"
-                    />
-                    <div className="flex gap-2">
-                      <SelectInput
-                        label="Mode"
-                        docKey="slider.correlated_traits.mode"
-                        className="flex-1"
-                        value={trait.mode === 'push' ? 'push' : 'hold'}
-                        onChange={value =>
-                          setJobConfig(value, `config.process[0].slider.correlated_traits[${i}].mode`)
-                        }
-                        options={[
-                          { value: 'hold', label: 'Hold' },
-                          { value: 'push', label: 'Push' },
-                        ]}
-                      />
-                      <NumberInput
-                        label="Strength"
-                        docKey="slider.correlated_traits.strength"
-                        className="flex-1"
-                        value={trait.strength ?? 1.0}
-                        onChange={value =>
-                          setJobConfig(
-                            value ?? 1.0,
-                            `config.process[0].slider.correlated_traits[${i}].strength`,
-                          )
-                        }
-                        placeholder="1.0"
-                      />
-                    </div>
-                    <NumberInput
-                      label="Target Correlation (optional)"
-                      docKey="slider.correlated_traits.target_correlation"
-                      value={trait.target_correlation ?? null}
-                      onChange={value =>
-                        setJobConfig(
-                          value,
-                          `config.process[0].slider.correlated_traits[${i}].target_correlation`,
-                        )
-                      }
-                      min={-1}
-                      max={1}
-                      allowEmpty
-                      placeholder="unset (use strength)"
-                    />
-                  </div>
-                ))}
-                <button
-                  type="button"
-                  onClick={() =>
-                    setJobConfig(
-                      [
-                        ...correlatedTraits,
-                        { name: '', positive: '', negative: '', mode: 'hold', strength: 1.0, target_correlation: null },
-                      ],
-                      'config.process[0].slider.correlated_traits',
-                    )
-                  }
-                  className="w-full px-4 py-2 bg-gray-700 hover:bg-gray-600 rounded-lg transition-colors text-sm"
-                >
-                  Add Correlated Trait
-                </button>
-              </FormGroup>
-            </Card>
-          )}
           <Card title="Save">
             <SelectInput
               label="Data Type"
@@ -906,6 +731,241 @@ export default function SimpleJob({
             />
           </Card>
         </div>
+        {!disableSections.includes('slider') && (
+          <div data-audit-target="slider">
+            <Card title="Slider">
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6">
+                <div>
+                  <TextInput
+                    label="Target Class"
+                    docKey="slider.target_class"
+                    value={jobConfig.config.process[0].slider?.target_class ?? ''}
+                    onChange={value => setJobConfig(value, 'config.process[0].slider.target_class')}
+                    placeholder="eg. person"
+                  />
+                  <TextInput
+                    label="Positive Prompt"
+                    docKey="slider.positive_prompt"
+                    className="pt-2"
+                    value={jobConfig.config.process[0].slider?.positive_prompt ?? ''}
+                    onChange={value => setJobConfig(value, 'config.process[0].slider.positive_prompt')}
+                    placeholder="eg. person who is happy"
+                  />
+                  <TextInput
+                    label="Negative Prompt"
+                    docKey="slider.negative_prompt"
+                    className="pt-2"
+                    value={jobConfig.config.process[0].slider?.negative_prompt ?? ''}
+                    onChange={value => setJobConfig(value, 'config.process[0].slider.negative_prompt')}
+                    placeholder="eg. person who is sad"
+                  />
+                </div>
+                <div>
+                  <TextInput
+                    label="Anchor Class"
+                    docKey="slider.anchor_class"
+                    value={jobConfig.config.process[0].slider?.anchor_class ?? ''}
+                    onChange={value => setJobConfig(value, 'config.process[0].slider.anchor_class')}
+                    placeholder=""
+                  />
+                  <div className="text-xs text-gray-500 pt-1">
+                    Blank preserves the unconditional prompt (like Blank Prompt Preservation). Set it to a prompt
+                    to hold that concept steady, or to null in YAML to disable the anchor.
+                  </div>
+                  <Checkbox
+                    label="Per-Dataset Traits"
+                    docKey="slider.per_dataset_traits"
+                    className="pt-4"
+                    checked={jobConfig.config.process[0].slider?.per_dataset_traits || false}
+                    onChange={value =>
+                      setJobConfig(
+                        value ? true : undefined,
+                        'config.process[0].slider.per_dataset_traits',
+                      )
+                    }
+                  />
+                  <div className="text-xs text-gray-500 pt-1">
+                    Let each dataset choose which correlated traits apply to its images. Off means every trait is
+                    measured on every image.
+                  </div>
+                </div>
+                <div>
+                  <NumberInput
+                    label="Guidance Strength"
+                    docKey="slider.guidance_strength"
+                    value={jobConfig.config.process[0].slider?.guidance_strength ?? 3.0}
+                    onChange={value => setJobConfig(value ?? 3.0, 'config.process[0].slider.guidance_strength')}
+                    min={0}
+                    placeholder="3.0"
+                  />
+                  <NumberInput
+                    label="Anchor Strength"
+                    docKey="slider.anchor_strength"
+                    className="pt-2"
+                    value={jobConfig.config.process[0].slider?.anchor_strength ?? 1.0}
+                    onChange={value => setJobConfig(value ?? 1.0, 'config.process[0].slider.anchor_strength')}
+                    min={0}
+                    placeholder="1.0"
+                  />
+                </div>
+                <div>
+                  <NumberInput
+                    label="Frozen Chunk Size"
+                    docKey="slider.frozen_chunk_groups"
+                    value={jobConfig.config.process[0].slider?.frozen_chunk_groups ?? null}
+                    onChange={value =>
+                      setJobConfig(value ?? null, 'config.process[0].slider.frozen_chunk_groups')
+                    }
+                    min={1}
+                    allowEmpty
+                    placeholder="all"
+                  />
+                  <div className="text-xs text-gray-500 pt-1">
+                    Prompt groups per frozen forward. Each group is one image per batch item, and every correlated
+                    trait adds two groups. Blank runs them all at once; set 1-2 when VRAM is tight.
+                  </div>
+                </div>
+              </div>
+              <FormGroup label="Correlated Traits" docKey="slider.correlated_traits" className="pt-6">
+                <div className="text-xs text-gray-500">
+                  Optional prompt pairs for traits that move with the slider. <strong>Hold</strong> removes the
+                  trait&apos;s component from the learned direction; <strong>Push</strong> adds a signed offset along
+                  it. Set <strong>Strength</strong> directly, or set a <strong>Target Correlation</strong> and the
+                  trainer solves the strength each step so the residual coupling lands on that value (0 = fully
+                  removed). Target Correlation takes precedence when both are set.
+                </div>
+                <div className="text-xs text-gray-500 pt-1">
+                  Traits are applied in order, and each hold is projected out of the already-corrected direction, so
+                  the order matters when traits are correlated. Put the most strongly coupled trait first.
+                </div>
+                {correlatedTraits.map((trait, i) => (
+                  <div key={i} className="rounded border border-gray-800 bg-gray-950/40 p-2">
+                    <div className="flex flex-col lg:flex-row lg:items-end gap-2">
+                      <div className="text-xs text-gray-400 lg:w-14 lg:shrink-0 lg:pb-2">Trait {i + 1}</div>
+                      <TextInput
+                        label="Name"
+                        className="flex-1 min-w-0"
+                        value={trait.name ?? ''}
+                        onChange={value =>
+                          setJobConfig(value, `config.process[0].slider.correlated_traits[${i}].name`)
+                        }
+                        placeholder="eg. eyebrows"
+                      />
+                      <TextInput
+                        label="Positive"
+                        className="flex-[2] min-w-0"
+                        value={trait.positive ?? ''}
+                        onChange={value =>
+                          setJobConfig(value, `config.process[0].slider.correlated_traits[${i}].positive`)
+                        }
+                        placeholder="eg. person with raised eyebrows"
+                      />
+                      <TextInput
+                        label="Negative"
+                        className="flex-[2] min-w-0"
+                        value={trait.negative ?? ''}
+                        onChange={value =>
+                          setJobConfig(value, `config.process[0].slider.correlated_traits[${i}].negative`)
+                        }
+                        placeholder="eg. person with lowered eyebrows"
+                      />
+                      <SelectInput
+                        label="Mode"
+                        docKey="slider.correlated_traits.mode"
+                        className="lg:w-28 lg:shrink-0"
+                        value={trait.mode === 'push' ? 'push' : 'hold'}
+                        onChange={value =>
+                          setJobConfig(value, `config.process[0].slider.correlated_traits[${i}].mode`)
+                        }
+                        options={[
+                          { value: 'hold', label: 'Hold' },
+                          { value: 'push', label: 'Push' },
+                        ]}
+                      />
+                      <NumberInput
+                        label="Strength"
+                        docKey="slider.correlated_traits.strength"
+                        className="lg:w-24 lg:shrink-0"
+                        value={trait.strength ?? 1.0}
+                        onChange={value =>
+                          setJobConfig(
+                            value ?? 1.0,
+                            `config.process[0].slider.correlated_traits[${i}].strength`,
+                          )
+                        }
+                        placeholder="1.0"
+                      />
+                      <NumberInput
+                        label="Target Corr."
+                        docKey="slider.correlated_traits.target_correlation"
+                        className="lg:w-28 lg:shrink-0"
+                        value={trait.target_correlation ?? null}
+                        onChange={value =>
+                          setJobConfig(
+                            value,
+                            `config.process[0].slider.correlated_traits[${i}].target_correlation`,
+                          )
+                        }
+                        min={-1}
+                        max={1}
+                        allowEmpty
+                        placeholder="unset"
+                      />
+                      <div className="flex items-center gap-1 lg:pb-2">
+                        <button
+                          type="button"
+                          onClick={() => moveCorrelatedTrait(i, i - 1)}
+                          disabled={i === 0}
+                          className="rounded-full p-1 text-gray-400 hover:text-gray-200 disabled:opacity-30 disabled:hover:text-gray-400"
+                          title="Apply this trait earlier"
+                        >
+                          <ChevronUp className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => moveCorrelatedTrait(i, i + 1)}
+                          disabled={i === correlatedTraits.length - 1}
+                          className="rounded-full p-1 text-gray-400 hover:text-gray-200 disabled:opacity-30 disabled:hover:text-gray-400"
+                          title="Apply this trait later"
+                        >
+                          <ChevronDown className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setJobConfig(
+                              correlatedTraits.filter((_, idx) => idx !== i),
+                              'config.process[0].slider.correlated_traits',
+                            )
+                          }
+                          className="rounded-full p-1 text-gray-400 hover:text-red-400"
+                          title="Remove correlated trait"
+                        >
+                          <X className="w-4 h-4" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+                <button
+                  type="button"
+                  onClick={() =>
+                    setJobConfig(
+                      [
+                        ...correlatedTraits,
+                        { name: '', positive: '', negative: '', mode: 'hold', strength: 1.0, target_correlation: null },
+                      ],
+                      'config.process[0].slider.correlated_traits',
+                    )
+                  }
+                  className="w-full px-4 py-2 bg-gray-700 hover:bg-gray-600 rounded-lg transition-colors text-sm"
+                >
+                  Add Correlated Trait
+                </button>
+              </FormGroup>
+            </Card>
+          </div>
+        )}
         <div data-audit-target="training">
           <Card title="Training">
             <div className={trainingBarClass}>
@@ -1938,6 +1998,42 @@ export default function SimpleJob({
                       );
                     })()}
                   </div>
+                  {jobType?.value === 'concept_slider' &&
+                    jobConfig.config.process[0].slider?.per_dataset_traits &&
+                    correlatedTraits.some(trait => (trait.name ?? '').trim() !== '') && (
+                      <div className="mt-3 max-w-xl">
+                        <Checkbox
+                          label="Use all slider traits on this dataset"
+                          checked={dataset.slider_traits == null}
+                          onChange={value =>
+                            setJobConfig(
+                              value ? undefined : [],
+                              `config.process[0].datasets[${i}].slider_traits`,
+                            )
+                          }
+                        />
+                        {dataset.slider_traits != null && (
+                          <SelectInput
+                            multiple
+                            label="Correlated Traits"
+                            docKey="datasets.slider_traits"
+                            className="pt-2"
+                            value={dataset.slider_traits ?? []}
+                            onChange={value =>
+                              setJobConfig(value, `config.process[0].datasets[${i}].slider_traits`)
+                            }
+                            options={correlatedTraits
+                              .filter(trait => (trait.name ?? '').trim() !== '')
+                              .map(trait => ({ value: trait.name as string, label: trait.name as string }))}
+                          />
+                        )}
+                        <div className="text-xs text-gray-500 pt-1">
+                          Which correlated traits are decorrelated on this dataset&apos;s images. Leave every trait
+                          selected where the traits are visible; deselect a trait on crops where it is not legible,
+                          so its hold is not built from noise.
+                        </div>
+                      </div>
+                    )}
                   <DatasetTrainingSection
                     dataset={dataset}
                     index={i}

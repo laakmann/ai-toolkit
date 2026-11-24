@@ -24,6 +24,7 @@ from extensions_built_in.concept_slider.ConceptSliderTrainer import (
 )
 from toolkit.prompt_utils import PromptEmbeds, concat_prompt_embeds
 from toolkit.advanced_prompt_embeds import AdvancedPromptEmbeds
+from toolkit.config_modules import DatasetConfig
 
 LATENT_SHAPE = (4, 8, 8)
 EMBED_DIM = LATENT_SHAPE[0] * LATENT_SHAPE[1] * LATENT_SHAPE[2]
@@ -111,6 +112,8 @@ def make_trainer(
     target_correlation=None,
     strength_range=None,
     frozen_chunk_groups=None,
+    per_dataset_traits=False,
+    traits=None,
 ):
     trainer = object.__new__(ConceptSliderTrainer)
     trainer.train_config = SimpleNamespace(
@@ -122,6 +125,7 @@ def make_trainer(
         guidance_strength=1.0,
         anchor_strength=0.5,
         frozen_chunk_groups=frozen_chunk_groups,
+        per_dataset_traits=per_dataset_traits,
     )
     trainer.anchor_class = None
     trainer.anchor_class_embeds = None
@@ -134,10 +138,26 @@ def make_trainer(
     trainer.sd = FakeSD()
     trainer.additional_logs = {}
     trainer._corr_warned = set()
+    trainer._trait_gate_warned = False
     trainer.print = lambda *args: None
 
     trainer.correlated_trait_embeds = []
-    if trait is not None:
+    if traits is not None:
+        # traits: list of (name, direction). Defaults to hold/1.0.
+        for name, direction in traits:
+            trait_config = CorrelatedTraitConfig(
+                name=name,
+                positive=f"{name} positive",
+                negative=f"{name} negative",
+                mode=mode,
+                strength=strength,
+                target_correlation=target_correlation,
+                strength_range=strength_range,
+            )
+            trainer.correlated_trait_embeds.append(
+                (trait_config, embeds(vector(*direction)), embeds(vector()))
+            )
+    elif trait is not None:
         trait_config = CorrelatedTraitConfig(
             name=trait,
             positive="trait positive",
@@ -154,7 +174,18 @@ def make_trainer(
     return trainer
 
 
-def run_loss(trainer, batch_size=2):
+def make_batch(dataset_traits, batch_size=2):
+    """One dataset config per batch item, each with its own slider_traits."""
+    items = []
+    for i in range(batch_size):
+        traits = dataset_traits[i] if isinstance(dataset_traits, (list, tuple)) else dataset_traits
+        items.append(
+            SimpleNamespace(dataset_config=SimpleNamespace(slider_traits=traits))
+        )
+    return SimpleNamespace(file_items=items)
+
+
+def run_loss(trainer, batch_size=2, batch=None):
     return trainer.get_guided_loss(
         noisy_latents=torch.zeros(batch_size, *LATENT_SHAPE),
         conditional_embeds=None,
@@ -162,7 +193,7 @@ def run_loss(trainer, batch_size=2):
         network_weight_list=[1.0] * batch_size,
         timesteps=torch.zeros(batch_size),
         pred_kwargs={},
-        batch=None,
+        batch=batch,
         noise=None,
     )
 
@@ -423,6 +454,119 @@ def test_advanced_prompt_embeds_works_chunked_and_unchunked():
     print("  PASS test_advanced_prompt_embeds_works_chunked_and_unchunked")
 
 
+def test_per_dataset_traits_off_ignores_dataset_lists():
+    # Gating is off by default, so a dataset that names another trait must not
+    # change anything.
+    trainer = make_trainer("eyebrows")
+    run_loss(trainer, batch=make_batch([["other"], []]))
+    before = trainer.additional_logs["slider/corr/eyebrows"]
+    assert abs(before - 1 / math.sqrt(2)) < 1e-5, before
+    print("  PASS test_per_dataset_traits_off_ignores_dataset_lists")
+
+
+def test_per_dataset_traits_builds_per_item_gates():
+    trainer = make_trainer("eyebrows", per_dataset_traits=True)
+    gates = trainer._build_trait_gates(make_batch([["eyebrows"], []]), 2)
+    assert gates is not None and len(gates) == 1, gates
+    assert gates[0][1].tolist() == [True, False], gates[0][1].tolist()
+    # null means "all traits"
+    gates = trainer._build_trait_gates(make_batch([None, None]), 2)
+    assert gates[0][1].tolist() == [True, True], gates[0][1].tolist()
+    print("  PASS test_per_dataset_traits_builds_per_item_gates")
+
+
+def test_per_dataset_traits_skips_trait_absent_from_batch():
+    trainer = make_trainer("eyebrows", per_dataset_traits=True)
+    run_loss(trainer, batch=make_batch([[], []]))
+    # No item carries the trait, so its two frozen rows are dropped entirely.
+    assert trainer.sd.frozen_rows == 6, trainer.sd.frozen_rows
+    assert not any(key.startswith("slider/corr/") for key in trainer.additional_logs)
+    print("  PASS test_per_dataset_traits_skips_trait_absent_from_batch")
+
+
+def test_per_dataset_traits_none_matches_gating_off():
+    plain = make_trainer("eyebrows")
+    gated = make_trainer("eyebrows", per_dataset_traits=True)
+    run_loss(plain, batch=make_batch([None, None]))
+    run_loss(gated, batch=make_batch([None, None]))
+    for key in ("slider/corr/eyebrows", "slider/corr_left/eyebrows"):
+        assert abs(plain.additional_logs[key] - gated.additional_logs[key]) < 1e-6
+    print("  PASS test_per_dataset_traits_none_matches_gating_off")
+
+
+def test_per_dataset_traits_logs_only_active_items():
+    trainer = make_trainer("eyebrows", per_dataset_traits=True)
+    # Item 1 has no trait, so the diagnostics must come from item 0 alone.
+    run_loss(trainer, batch=make_batch([["eyebrows"], []]))
+    before = trainer.additional_logs["slider/corr/eyebrows"]
+    after = trainer.additional_logs["slider/corr_left/eyebrows"]
+    assert abs(before - 1 / math.sqrt(2)) < 1e-5, before
+    assert abs(after) < 1e-5, after
+    print("  PASS test_per_dataset_traits_logs_only_active_items")
+
+
+def test_per_dataset_traits_skips_only_unused_trait():
+    trainer = make_trainer(
+        traits=[
+            ("eyebrows", [(0, 1.0), (1, 1.0)]),
+            ("freckles", [(0, 1.0), (2, 1.0)]),
+        ],
+        per_dataset_traits=True,
+    )
+    run_loss(trainer, batch=make_batch([["eyebrows"], ["eyebrows"]]))
+    # 3 base prompts + 2 for the used trait, at batch 2.
+    assert trainer.sd.frozen_rows == 10, trainer.sd.frozen_rows
+    assert "slider/corr/eyebrows" in trainer.additional_logs
+    assert "slider/corr/freckles" not in trainer.additional_logs
+    print("  PASS test_per_dataset_traits_skips_only_unused_trait")
+
+
+def test_trait_order_changes_result():
+    # Directions at different angles to the slider, so order is observable.
+    first = ("first", [(0, 1.0), (1, 1.0)])  # cos(d_A, d) = 1/sqrt(2)
+    second = ("second", [(0, 1.0), (2, 2.0)])  # cos(d_A, d) = 1/sqrt(5)
+    forward = make_trainer(traits=[first, second])
+    backward = make_trainer(traits=[second, first])
+    run_loss(forward)
+    run_loss(backward)
+
+    # "second" is measured against the already-corrected direction when it runs
+    # second, and against the untouched slider direction when it runs first.
+    # That is why the UI exposes the order.
+    assert (
+        abs(backward.additional_logs["slider/corr/second"] - 1 / math.sqrt(5))
+        < 1e-5
+    ), backward.additional_logs["slider/corr/second"]
+    assert (
+        abs(
+            forward.additional_logs["slider/corr/second"]
+            - backward.additional_logs["slider/corr/second"]
+        )
+        > 0.1
+    ), forward.additional_logs["slider/corr/second"]
+    print("  PASS test_trait_order_changes_result")
+
+
+def test_config_parses_per_dataset_traits():
+    assert ConceptSliderTrainerConfig().per_dataset_traits is False
+    assert (
+        ConceptSliderTrainerConfig(per_dataset_traits=True).per_dataset_traits
+        is True
+    )
+    print("  PASS test_config_parses_per_dataset_traits")
+
+
+def test_dataset_config_parses_slider_traits():
+    assert DatasetConfig(folder_path="/tmp/x").slider_traits is None
+    assert DatasetConfig(folder_path="/tmp/x", slider_traits=[]).slider_traits == []
+    assert DatasetConfig(folder_path="/tmp/x", slider_traits=["a", " b "]).slider_traits == [
+        "a",
+        "b",
+    ]
+    assert DatasetConfig(folder_path="/tmp/x", slider_traits="a").slider_traits == ["a"]
+    print("  PASS test_dataset_config_parses_slider_traits")
+
+
 if __name__ == "__main__":
     test_hold_strength_one_removes_component()
     test_hold_strength_zero_is_noop()
@@ -446,4 +590,13 @@ if __name__ == "__main__":
     test_slice_prompt_embeds_preserves_global_padding()
     test_slice_prompt_embeds_handles_advanced_prompt_embeds()
     test_advanced_prompt_embeds_works_chunked_and_unchunked()
+    test_per_dataset_traits_off_ignores_dataset_lists()
+    test_per_dataset_traits_builds_per_item_gates()
+    test_per_dataset_traits_skips_trait_absent_from_batch()
+    test_per_dataset_traits_none_matches_gating_off()
+    test_per_dataset_traits_logs_only_active_items()
+    test_per_dataset_traits_skips_only_unused_trait()
+    test_trait_order_changes_result()
+    test_config_parses_per_dataset_traits()
+    test_dataset_config_parses_slider_traits()
     print("All slider decorrelation tests passed.")

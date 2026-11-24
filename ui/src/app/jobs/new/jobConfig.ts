@@ -31,6 +31,7 @@ export const defaultSliderConfig: SliderConfig = {
   target_class: 'person',
   anchor_class: '',
   frozen_chunk_groups: null,
+  per_dataset_traits: false,
   correlated_traits: [],
 };
 

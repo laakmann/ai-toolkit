@@ -66,6 +66,12 @@ class ConceptSliderTrainerConfig:
             for trait in correlated_traits
             if isinstance(trait, (dict, CorrelatedTraitConfig))
         ]
+        # When set, a dataset's `slider_traits` list selects which correlated
+        # traits apply to its images. Off by default: every trait applies to
+        # every sample, as before.
+        self.per_dataset_traits: bool = bool(
+            kwargs.get("per_dataset_traits", False)
+        )
 
 
 def norm_like_tensor(tensor: torch.Tensor, target: torch.Tensor) -> torch.Tensor:
@@ -208,6 +214,7 @@ class ConceptSliderTrainer(DiffusionTrainer):
         # list of (CorrelatedTraitConfig, positive_embeds, negative_embeds)
         self.correlated_trait_embeds = []
         self._corr_warned = set()
+        self._trait_gate_warned = False
 
     def hook_before_train_loop(self):
         # do this before calling parent as it unloads the text encoder if requested
@@ -302,8 +309,112 @@ class ConceptSliderTrainer(DiffusionTrainer):
                     f"{self.slider.frozen_chunk_groups} prompt group(s) per forward."
                 )
 
+            if self.slider.per_dataset_traits:
+                self.print(
+                    "Per-dataset traits are enabled: each dataset's "
+                    "'slider_traits' list selects which correlated traits apply "
+                    "to its images."
+                )
+                self._validate_per_dataset_traits()
+
         # call parent
         super().hook_before_train_loop()
+
+    def _iter_datasets(self):
+        for attr in ("datasets", "datasets_reg"):
+            for dataset in getattr(self, attr, None) or []:
+                yield dataset
+
+    def _validate_per_dataset_traits(self):
+        """Warn about per-dataset trait lists that can never take effect."""
+        known = []
+        for trait, _, _ in self.correlated_trait_embeds:
+            name = (trait.name or "").strip()
+            if name and name not in known:
+                known.append(name)
+        if not self.correlated_trait_embeds:
+            self.print(
+                "Per-dataset traits are enabled but no correlated traits are "
+                "configured; the setting has no effect."
+            )
+            return
+
+        if any(not (trait.name or "").strip() for trait, _, _ in self.correlated_trait_embeds):
+            self.print(
+                "Per-dataset traits: correlated traits without a name cannot be "
+                "selected per dataset, so they apply to every dataset."
+            )
+
+        referenced = set()
+        for dataset in self._iter_datasets():
+            label = (
+                getattr(dataset, "name", None)
+                or getattr(dataset, "folder_path", None)
+                or "dataset"
+            )
+            selected = getattr(dataset, "slider_traits", None)
+            if selected is None:
+                # null means "all traits", so every trait is reachable here.
+                referenced.update(known)
+                continue
+            for raw in selected:
+                name = str(raw).strip()
+                if name in known:
+                    referenced.add(name)
+                else:
+                    self.print(
+                        f"Per-dataset traits: {label} selects unknown trait "
+                        f"'{name}'; it will be ignored."
+                    )
+
+        unused = [name for name in known if name not in referenced]
+        if unused:
+            self.print(
+                "Per-dataset traits: no dataset selects "
+                f"{', '.join(unused)}; those traits will never be applied. "
+                "Use slider_traits: null on a dataset to apply every trait there."
+            )
+
+    def _build_trait_gates(self, batch, batch_size):
+        """Per-item masks selecting which correlated traits apply this step.
+
+        Returns ``None`` when per-dataset gating is off, or a list aligned with
+        ``self.correlated_trait_embeds`` of ``(trait, gate)`` where ``gate`` is
+        a bool tensor of shape ``(batch_size,)``.
+        """
+        if not getattr(self.slider, "per_dataset_traits", False):
+            return None
+        file_items = getattr(batch, "file_items", None)
+        if not file_items or len(file_items) != batch_size:
+            if not getattr(self, "_trait_gate_warned", False):
+                self._trait_gate_warned = True
+                self.print(
+                    "Per-dataset traits are enabled but the batch does not "
+                    "expose one dataset config per item; every trait applies "
+                    "to every sample."
+                )
+            return None
+
+        gates = []
+        for trait, _, _ in self.correlated_trait_embeds:
+            name = (trait.name or "").strip()
+            gate = torch.zeros(batch_size, dtype=torch.bool, device=self.device_torch)
+            if not name:
+                # Unnamed traits cannot be addressed, so keep the old behaviour.
+                gate.fill_(True)
+                gates.append((trait, gate))
+                continue
+            for i, item in enumerate(file_items):
+                selected = getattr(
+                    getattr(item, "dataset_config", None), "slider_traits", None
+                )
+                if selected is None:
+                    gate[i] = True
+                else:
+                    gate[i] = name in {str(s).strip() for s in selected}
+            gates.append((trait, gate))
+        return gates
+
 
     def get_guided_loss(
         self,
@@ -376,22 +487,34 @@ class ConceptSliderTrainer(DiffusionTrainer):
                     [self.cached_blank_embeds] * batch_size
                 ).to(self.device_torch, dtype=dtype)
 
+            trait_gates = self._build_trait_gates(batch, batch_size)
             trait_embeds = []
-            for trait, trait_positive_embeds, trait_negative_embeds in self.correlated_trait_embeds:
+            for idx, (
+                trait,
+                trait_positive_embeds,
+                trait_negative_embeds,
+            ) in enumerate(self.correlated_trait_embeds):
+                gate = None
+                if trait_gates is not None:
+                    gate = trait_gates[idx][1]
+                    if not bool(gate.any().item()):
+                        # No sample in this batch carries the trait. Its two
+                        # frozen rows would only add VRAM and noise, so skip it.
+                        continue
                 trait_positive = concat_prompt_embeds(
                     [trait_positive_embeds] * batch_size
                 ).to(self.device_torch, dtype=dtype)
                 trait_negative = concat_prompt_embeds(
                     [trait_negative_embeds] * batch_size
                 ).to(self.device_torch, dtype=dtype)
-                trait_embeds.append((trait, trait_positive, trait_negative))
+                trait_embeds.append((trait, trait_positive, trait_negative, gate))
 
             combo_embeds_list = [positive_embeds, target_class_embeds, negative_embeds]
             if anchor_embeds is not None:
                 combo_embeds_list.append(anchor_embeds)
             if blank_embeds is not None:
                 combo_embeds_list.append(blank_embeds)
-            for _, trait_positive, trait_negative in trait_embeds:
+            for _, trait_positive, trait_negative, _ in trait_embeds:
                 combo_embeds_list.append(trait_positive)
                 combo_embeds_list.append(trait_negative)
             num_embeds = len(combo_embeds_list)
@@ -464,13 +587,13 @@ class ConceptSliderTrainer(DiffusionTrainer):
                 blank_target = anchor_target
 
             trait_predictions = []
-            for trait, _, _ in trait_embeds:
+            for trait, _, _, gate in trait_embeds:
                 trait_positive_pred = combo_pred_chunks[chunk_idx]
                 chunk_idx += 1
                 trait_negative_pred = combo_pred_chunks[chunk_idx]
                 chunk_idx += 1
                 trait_predictions.append(
-                    (trait, trait_positive_pred, trait_negative_pred)
+                    (trait, trait_positive_pred, trait_negative_pred, gate)
                 )
 
             # calculate the targets
@@ -500,12 +623,27 @@ class ConceptSliderTrainer(DiffusionTrainer):
                 direction_norm = (
                     positive.flatten(1).float().norm(dim=1).clamp_min(1e-6)
                 )
+
+                def masked_mean(values, active):
+                    # Per-dataset gating: average the diagnostics over the items
+                    # the trait actually applies to, so a mixed batch does not
+                    # blend a legible crop with a frame that has no trait.
+                    if active is None:
+                        return float(values.mean().item())
+                    if not bool(active.any().item()):
+                        return None
+                    return float(values[active].mean().item())
+
                 for idx, (
                     trait,
                     trait_positive_pred,
                     trait_negative_pred,
+                    gate,
                 ) in enumerate(trait_predictions):
                     name = trait.name or f"trait_{idx}"
+                    gate_view = None
+                    if gate is not None:
+                        gate_view = gate.view(-1, 1, 1, 1).to(dtype)
                     before_trait = positive
                     before_norm = (
                         before_trait.flatten(1).float().norm(dim=1).clamp_min(1e-6)
@@ -538,9 +676,11 @@ class ConceptSliderTrainer(DiffusionTrainer):
                             mode,
                             getattr(trait, "strength_range", None),
                         ).to(dtype)
-                        self.additional_logs[f"slider/strength/{name}"] = float(
-                            strength.mean().item()
-                        )
+                        strength_mean = masked_mean(strength, gate)
+                        if strength_mean is not None:
+                            self.additional_logs[f"slider/strength/{name}"] = (
+                                strength_mean
+                            )
                         strength_view = strength.view(-1, 1, 1, 1)
                     else:
                         strength_view = float(trait.strength)
@@ -551,6 +691,8 @@ class ConceptSliderTrainer(DiffusionTrainer):
                             * direction_norm.view(-1, 1, 1, 1)
                             * trait_unit.float()
                         ).to(dtype)
+                        if gate_view is not None:
+                            offset = offset * gate_view
                         positive = positive + offset
                     else:
                         offset = (
@@ -558,6 +700,8 @@ class ConceptSliderTrainer(DiffusionTrainer):
                             * projection.view(-1, 1, 1, 1)
                             * trait_unit.float()
                         ).to(dtype)
+                        if gate_view is not None:
+                            offset = offset * gate_view
                         positive = positive - offset
 
                     residual_norm = (
@@ -594,12 +738,14 @@ class ConceptSliderTrainer(DiffusionTrainer):
                         .sum(dim=1, keepdim=True)
                     ).squeeze(1) / residual_norm
 
-                    self.additional_logs[f"slider/corr/{name}"] = float(
-                        cosine.mean().item()
-                    )
-                    self.additional_logs[f"slider/corr_left/{name}"] = float(
-                        residual.mean().item()
-                    )
+                    corr_value = masked_mean(cosine, gate)
+                    if corr_value is not None:
+                        self.additional_logs[f"slider/corr/{name}"] = corr_value
+                    corr_left_value = masked_mean(residual, gate)
+                    if corr_left_value is not None:
+                        self.additional_logs[f"slider/corr_left/{name}"] = (
+                            corr_left_value
+                        )
                 negative = -positive
 
             enhance_positive_target = neutral_pred + guidance_scale * positive

@@ -451,6 +451,36 @@ const docs: { [key: string]: ConfigDoc } = {
         This is the training-time equivalent of subtracting a second slider at inference. It costs one extra frozen
         prediction per prompt in the pair, but no extra LoRA pass, and it does not dilute the slider loss the way an
         anchor does. Keep the two prompts identical except for the trait so the direction isolates it.
+        <br />
+        <br />
+        Traits are applied in list order, and each hold is projected out of the already-corrected direction, so the
+        order matters when traits are correlated. Put the most strongly coupled trait first. Use the arrows on each
+        row to reorder.
+      </>
+    ),
+    href: '/docs?a=slider-training',
+  },
+  'slider.per_dataset_traits': {
+    title: 'Slider Per-Dataset Traits',
+    description: (
+      <>
+        Let each dataset choose which correlated traits apply to its images. Off (the default) means every trait is
+        measured on every image, which is right when all your images contain every trait. Turn it on for a mixed
+        dataset: the trainer only applies a trait on the images whose dataset selects it, and skips its frozen rows
+        entirely when no image in the batch carries it. A trait that is not legible in an image produces a noise
+        direction, so this is how you keep a wide frame from contributing a meaningless hold.
+      </>
+    ),
+    href: '/docs?a=slider-training',
+  },
+  'datasets.slider_traits': {
+    title: 'Dataset Slider Traits',
+    description: (
+      <>
+        Concept Slider only. The correlated traits that are decorrelated on this dataset&apos;s images. Unset means
+        every trait; an empty list means none, which is what you want for pure slider-coverage images that contain
+        none of the traits. Only used when <strong>Per-Dataset Traits</strong> is enabled in the Slider section.
+        Names must match the trait names exactly; the trainer warns about unknown names at startup.
       </>
     ),
     href: '/docs?a=slider-training',
