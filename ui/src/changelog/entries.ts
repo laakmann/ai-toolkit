@@ -4,6 +4,28 @@ export const CHANGELOG_REPO_URL = 'https://github.com/laakmann/ai-toolkit';
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    id: 'slider-frozen-chunking',
+    title: 'Slider correlated traits no longer force the whole frozen pass into one forward',
+    summary:
+      'The frozen prompt pass grows with the number of correlated traits, and at batch size 1 it is usually the largest allocation in a slider step. A new `slider.frozen_chunk_groups` knob runs it in slices, cutting peak VRAM without touching resolution, batch size, or the decorrelation math.',
+    bullets: [
+      'The frozen pass is `4 + 2N` rows per batch item: positive, target class, negative, anchor, plus two per correlated trait. That is the only part of a step whose memory grows with the trait count.',
+      '`slider.frozen_chunk_groups` caps how many prompt groups go through the frozen model per forward. Blank/unset keeps the old single batched call; `1`–`2` is the setting when a 1024 run is just over the line.',
+      'Chunking is numerically equivalent, not an approximation: the UNet forward is per-sample, and chunks slice one global prompt-embedding concatenation so text padding matches the unchunked path.',
+      'The New Job → Concept Slider card has a **Frozen Chunk Size** field under Anchor Strength, and the training log prints the chunk size at startup.',
+      'The Cost section of the slider article now states the frozen-pass row count and explains when to lower the chunk size.',
+    ],
+    date: '2026-11-24',
+    kind: 'feature',
+    area: 'training',
+    commits: ['b56d8a75'],
+    configKeys: ['slider.frozen_chunk_groups'],
+    where: [
+      { label: 'New Job → Concept Slider', href: '/jobs/new' },
+      { label: 'Documents → Slider training', href: '/docs?a=slider-training' },
+    ],
+  },
+  {
     id: 'slider-target-correlation',
     title: 'Slider correlated traits can target a residual correlation instead of a strength',
     summary:

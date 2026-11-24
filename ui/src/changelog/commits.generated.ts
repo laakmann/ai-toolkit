@@ -5,12 +5,14 @@ import type { ChangelogCommit, ChangelogRange } from './types';
 export const CHANGELOG_BASE: ChangelogRange = {
   baseCommit: "4a7f28532ed6fe81d9f8c00718878bb3b8739015",
   baseVersion: "0.13.42",
-  headCommit: "0f0cebfc71780d904a7cda3bc9366f4e3c46cedc",
+  headCommit: "b56d8a75dc2da7f93d0acd2c3403598c4b3b1919",
   branch: "test",
-  generatedAt: "2026-11-23",
+  generatedAt: "2026-11-24",
 };
 
 export const CHANGELOG_COMMITS: ChangelogCommit[] = [
+  { hash: "b56d8a75dc2da7f93d0acd2c3403598c4b3b1919", shortHash: "b56d8a75", date: "2026-11-24", type: "feat", scope: "slider", subject: "cap frozen-pass VRAM by chunking prompt groups" },
+  { hash: "4e2769bff0d01bb8d6882641f5dbdc1c2e38cb2f", shortHash: "4e2769bf", date: "2026-11-23", type: "chore", scope: "changelog", subject: "record the slider target-correlation change" },
   { hash: "0f0cebfc71780d904a7cda3bc9366f4e3c46cedc", shortHash: "0f0cebfc", date: "2026-11-23", type: "feat", scope: "slider", subject: "target a residual correlation instead of a strength" },
   { hash: "4ae799d160a424f479bd8ab30742be2abb4e1033", shortHash: "4ae799d1", date: "2026-11-23", type: "docs", scope: "slider", subject: "explain when hold needs a larger strength" },
   { hash: "d1d3cb1690250b2b175824bb4facb1162c367ec2", shortHash: "d1d3cb16", date: "2026-11-23", type: "docs", scope: "slider", subject: "explain decorrelation logs and cost" },
