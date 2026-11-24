@@ -806,7 +806,32 @@ def test_joint_mode_is_order_invariant_at_trainer_level():
         "slider/decorr_converged",
     ):
         assert key in forward.additional_logs, key
+    for key in (
+        "slider/shift_norm",
+        "slider/shift_norm_final",
+        "slider/shift_ratio",
+        "slider/shift_ratio_final",
+        "slider/learned_shift_ratio",
+        "slider/proj_raw/first",
+        "slider/proj_final/first",
+    ):
+        assert key in forward.additional_logs, key
+    assert forward.additional_logs["slider/shift_norm_final"] <= forward.additional_logs["slider/shift_norm"]
     print("  PASS test_joint_mode_is_order_invariant_at_trainer_level")
+
+
+def test_solver_exposes_shift_norms_and_projections():
+    v = torch.tensor([1.0, 0.3, 0.5])
+    a = torch.tensor([1.0, 0.0, 0.0])
+    result = run_solver(v, [a], [trait_spec("a")], solver="joint")
+    unit = a / a.norm()
+    assert abs(result.direction_norm[0] - v.norm()) < 1e-6
+    assert abs(result.final_norm[0] - result.direction[0].norm()) < 1e-6
+    assert abs(result.proj_raw["a"][0] - (v * unit).sum()) < 1e-6
+    assert abs(
+        result.proj_final["a"][0] - (result.direction[0] * unit).sum()
+    ) < 1e-6
+    print("  PASS test_solver_exposes_shift_norms_and_projections")
 
 
 def test_target_above_current_is_converged():
@@ -906,6 +931,7 @@ if __name__ == "__main__":
     test_guard_keeps_original_when_removal_is_total()
     test_clamped_target_reports_not_converged()
     test_target_above_current_is_converged()
+    test_solver_exposes_shift_norms_and_projections()
     test_auto_resolves_joint_for_full_holds()
     test_joint_mode_is_order_invariant_at_trainer_level()
     test_config_parses_decorrelation_mode()

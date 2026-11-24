@@ -71,12 +71,24 @@ The graph's Slider sections show:
 | `slider/trait_overlap_max` | The strongest overlap between any two traits. |
 | `slider/decorr_passes` | How many iterations were needed. |
 | `slider/decorr_converged` | Whether the targets were reached. |
+| `slider/shift_norm` / `slider/shift_norm_final` | The absolute size of the slider direction before and after decorrelation. |
+| `slider/shift_ratio` / `slider/shift_ratio_final` | The same size relative to the neutral prediction, which is comparable across steps and models. |
+| `slider/proj_raw/<trait>` / `slider/proj_final/<trait>` | The signed projection onto that trait's axis: `corr × ‖v‖`. This is the actual magnitude of the trait shift, not just its direction. |
+| `slider/learned_shift_ratio` | How much of the requested shift the LoRA delivers, as `‖pred(+1) − pred(−1)‖ / (2 · guidance · shift)`. Near 1 means the edit is being delivered. |
 
 In `sequential` mode the original `slider/corr` and `slider/corr_left` pair is still logged. In the newer modes those two alias `corr_raw` and `corr_final`, so the graph always has a before/after pair.
 
 Read `corr_raw` and `corr_final` together. A trait with high `corr_raw` and near-zero `corr_final` was handled. High `corr_raw` and high `corr_final` means the correction did not take: check the mode, the strength, and whether the trait is separable at all.
 
 Do not rank traits by `corr` from an already-ordered run. In `sequential`, a strongly overlapping early trait suppresses the apparent coupling of everything after it. Use `corr_raw` instead.
+
+### How big is the shift?
+
+`corr_raw` and `corr_final` are cosines: they say how aligned the slider is with a trait, not how large the movement is. The magnitude is `slider/shift_norm` before decorrelation and `slider/shift_norm_final` after; `slider/decorr_residual` is their ratio. Because the raw norm changes with timestep and model scale, compare `slider/shift_ratio` (the norm relative to the neutral prediction) across runs.
+
+For a trait, `slider/proj_raw/<trait>` is the signed magnitude along that axis, and `slider/proj_final/<trait>` is what remains. A high `corr_final` with a small projection means the trait direction is aligned but the slider itself is weak.
+
+`slider/learned_shift_ratio` is the delivery check: it compares the LoRA's own `+1`/`−1` difference to the target difference. If it stays well below 1 while the loss falls, the model is fitting the loss without producing the shift.
 
 ## The calibration block
 

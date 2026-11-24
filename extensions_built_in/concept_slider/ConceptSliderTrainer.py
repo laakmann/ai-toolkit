@@ -277,6 +277,10 @@ class DecorrelationResult:
     converged: Optional[torch.Tensor] = None
     rank: Optional[torch.Tensor] = None
     skipped: Optional[torch.Tensor] = None
+    direction_norm: Optional[torch.Tensor] = None
+    final_norm: Optional[torch.Tensor] = None
+    proj_raw: dict = field(default_factory=dict)
+    proj_final: dict = field(default_factory=dict)
     passes: int = 1
     warnings: list = field(default_factory=list)
 
@@ -670,6 +674,11 @@ def decorrelate_direction(
         overlap_max = torch.zeros(b, device=v0.device)
         overlap_pair = None
 
+    # Signed projections give the absolute shift along each trait axis; the
+    # cosines alone say nothing about how large the direction is.
+    proj_raw = {names[i]: (v0 * units[i]).sum(dim=1) for i in range(n_traits)}
+    proj_final = {names[i]: (v * units[i]).sum(dim=1) for i in range(n_traits)}
+
     return DecorrelationResult(
         direction=v,
         solver=resolved,
@@ -685,6 +694,10 @@ def decorrelate_direction(
         converged=converged,
         rank=rank,
         skipped=skipped,
+        direction_norm=n0,
+        final_norm=v.norm(dim=1),
+        proj_raw=proj_raw,
+        proj_final=proj_final,
         passes=passes,
         warnings=list(dict.fromkeys(warnings)),
     )
@@ -1253,6 +1266,21 @@ class ConceptSliderTrainer(DiffusionTrainer):
             positive = (positive_pred - neutral_pred) - (negative_pred - neutral_pred)
             negative = -positive
 
+            # The model's own estimate of the slider shift, in noise space.
+            # The norm is scale-dependent, so also log it relative to the
+            # neutral prediction, which is comparable across steps and models.
+            slider_norm_before = positive.flatten(1).float().norm(dim=1)
+            neutral_norm = (
+                neutral_pred.flatten(1).float().norm(dim=1).clamp_min(1e-8)
+            )
+            self.additional_logs["slider/shift_norm"] = float(
+                slider_norm_before.mean().item()
+            )
+            self.additional_logs["slider/shift_ratio"] = float(
+                (slider_norm_before / neutral_norm).mean().item()
+            )
+            final_norm_for_shift = slider_norm_before
+
             # Decorrelate the slider direction from traits that move with it.
             # The solver is pure: it takes the flattened direction and returns
             # the corrected one plus diagnostics, so `sequential`, `iterative`,
@@ -1290,6 +1318,7 @@ class ConceptSliderTrainer(DiffusionTrainer):
                     ),
                 )
                 positive = result.direction.reshape_as(positive).to(dtype)
+                final_norm_for_shift = result.final_norm
                 self._print_decorrelation_warnings(result.warnings)
 
                 for idx, spec in enumerate(trait_specs):
@@ -1298,6 +1327,13 @@ class ConceptSliderTrainer(DiffusionTrainer):
                     for key, table in (
                         ("slider/corr_raw", result.corr_raw),
                         ("slider/corr_final", result.corr_final),
+                    ):
+                        value = masked_mean(table.get(name), gate)
+                        if value is not None:
+                            self.additional_logs[f"{key}/{name}"] = value
+                    for key, table in (
+                        ("slider/proj_raw", result.proj_raw),
+                        ("slider/proj_final", result.proj_final),
                     ):
                         value = masked_mean(table.get(name), gate)
                         if value is not None:
@@ -1346,6 +1382,12 @@ class ConceptSliderTrainer(DiffusionTrainer):
                     any_active = (
                         active if any_active is None else (any_active | active)
                     )
+                self.additional_logs["slider/shift_norm_final"] = float(
+                    result.final_norm.mean().item()
+                )
+                self.additional_logs["slider/shift_ratio_final"] = float(
+                    (result.final_norm / neutral_norm).mean().item()
+                )
                 for key, values in (
                     ("slider/decorr_residual", result.residual_fraction),
                     ("slider/decorr_max_corr", result.max_corr),
@@ -1450,6 +1492,7 @@ class ConceptSliderTrainer(DiffusionTrainer):
         )
 
         class_pred, anchor_pred, blank_pred = split_pred(pred)
+        class_pred_positive = class_pred.detach()
 
         # enhance positive loss
         enhance_loss = torch.nn.functional.mse_loss(class_pred, enhance_positive_target)
@@ -1488,6 +1531,7 @@ class ConceptSliderTrainer(DiffusionTrainer):
         )
 
         class_pred, anchor_pred, blank_pred = split_pred(pred)
+        class_pred_negative = class_pred.detach()
 
         # enhance negative loss
         enhance_loss = torch.nn.functional.mse_loss(class_pred, enhance_negative_target)
@@ -1512,6 +1556,22 @@ class ConceptSliderTrainer(DiffusionTrainer):
         total_neg_loss = total_neg_loss.detach()
 
         self.network.set_multiplier(1.0)
+
+        # How much of the requested shift the LoRA actually delivers. The target
+        # difference between the +1 and -1 passes is 2 * guidance * direction,
+        # using the decorrelated direction when traits are active.
+        learned_norm = (
+            (class_pred_positive - class_pred_negative)
+            .flatten(1)
+            .float()
+            .norm(dim=1)
+        )
+        target_norm = (
+            2.0 * guidance_scale * final_norm_for_shift
+        ).clamp_min(1e-8)
+        self.additional_logs['slider/learned_shift_ratio'] = float(
+            (learned_norm / target_norm).mean().item()
+        )
 
         total_loss = (total_pos_loss + total_neg_loss) / 2.0
 

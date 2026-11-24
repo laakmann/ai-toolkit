@@ -39,6 +39,11 @@ export const SLIDER_SUMMARY_METRICS = new Set([
   'trait_overlap_max',
   'decorr_passes',
   'decorr_converged',
+  'shift_norm',
+  'shift_norm_final',
+  'shift_ratio',
+  'shift_ratio_final',
+  'learned_shift_ratio',
 ]);
 
 export function parseSliderKey(key: string): SliderKeyInfo | null {
@@ -61,6 +66,11 @@ export function sliderSummaryLabel(metric: string): string {
   if (metric === 'trait_overlap_max') return 'overlap';
   if (metric === 'decorr_passes') return 'passes';
   if (metric === 'decorr_converged') return 'converged';
+  if (metric === 'shift_norm') return 'shift';
+  if (metric === 'shift_norm_final') return 'shift final';
+  if (metric === 'shift_ratio') return 'shift ratio';
+  if (metric === 'shift_ratio_final') return 'shift ratio final';
+  if (metric === 'learned_shift_ratio') return 'delivery';
   return metric;
 }
 
@@ -152,6 +162,8 @@ export function formatLossKeyLabel(key: string): string {
   const slider = parseSliderKey(key);
   if (slider) {
     if (!slider.name) return sliderSummaryLabel(slider.metric);
+    if (slider.metric === 'proj_raw') return `${slider.name} raw proj`;
+    if (slider.metric === 'proj_final') return `${slider.name} final proj`;
     const metricLabel =
       slider.metric === 'corr_raw'
         ? 'raw'
@@ -253,6 +265,7 @@ export const LOSS_SECTION_ORDER = [
   'slider-corr-left',
   'slider-strength',
   'slider-summary',
+  'slider-projection',
   'slider-other',
   'training',
   'guards',
@@ -317,6 +330,14 @@ function sectionForKey(key: string): SectionPlacement {
     }
     if (slider.metric === 'strength') {
       return { id: 'slider-strength', label: 'Slider strength', defaultOpen: false, shortLabel: slider.name };
+    }
+    if (slider.metric === 'proj_raw' || slider.metric === 'proj_final') {
+      return {
+        id: 'slider-projection',
+        label: 'Slider projection',
+        defaultOpen: true,
+        shortLabel: `${slider.name} ${slider.metric === 'proj_raw' ? 'raw' : 'final'}`,
+      };
     }
     if (!slider.name) {
       return {
@@ -438,6 +459,8 @@ const AXIS_GROUPS = {
   strength: { id: 'strength', label: 'strength' },
   slider: { id: 'slider', label: 'slider' },
   decorr: { id: 'decorr', label: 'decorrelation' },
+  shift: { id: 'shift', label: 'shift' },
+  proj: { id: 'proj', label: 'projection' },
   lr: { id: 'lr', label: 'lr' },
   norm: { id: 'norm', label: 'norm' },
   guard: { id: 'guard', label: 'guard' },
@@ -466,6 +489,10 @@ export function axisGroupForKey(key: string): AxisGroup {
     if (slider.metric === 'corr' || slider.metric === 'corr_raw') return AXIS_GROUPS.corr;
     if (slider.metric === 'corr_left' || slider.metric === 'corr_final') return AXIS_GROUPS.corr_left;
     if (slider.metric === 'strength') return AXIS_GROUPS.strength;
+    if (slider.metric === 'proj_raw' || slider.metric === 'proj_final') return AXIS_GROUPS.proj;
+    if (slider.metric === 'shift_norm' || slider.metric === 'shift_norm_final') {
+      return AXIS_GROUPS.shift;
+    }
     if (!slider.name) return AXIS_GROUPS.decorr;
     return AXIS_GROUPS.slider;
   }
@@ -767,6 +794,8 @@ export function metricDash(metric: string | null): number[] | undefined {
   if (metric === 'corr_left') return [6, 3];
   if (metric === 'corr_raw') return [4, 2];
   if (metric === 'corr_final') return [2, 2];
+  if (metric === 'proj_raw') return [4, 2];
+  if (metric === 'proj_final') return [2, 2];
   if (metric === 'strength') return [2, 3];
   return undefined;
 }

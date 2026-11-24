@@ -369,3 +369,40 @@ test('slider summary keys do not collide on a trait colour identity', () => {
   assert.notDeepEqual(metricDash('corr_raw'), metricDash('corr'));
   assert.notDeepEqual(metricDash('corr_final'), metricDash('corr_left'));
 });
+
+test('shift and projection keys parse and group', () => {
+  assert.deepEqual(parseSliderKey('slider/shift_norm'), {
+    metric: 'shift_norm',
+    name: '',
+  });
+  assert.equal(formatLossKeyLabel('slider/shift_norm'), 'shift');
+  assert.equal(formatLossKeyLabel('slider/shift_ratio_final'), 'shift ratio final');
+  assert.equal(formatLossKeyLabel('slider/learned_shift_ratio'), 'delivery');
+  assert.equal(formatLossKeyLabel('slider/proj_raw/eyebrows'), 'eyebrows raw proj');
+  assert.equal(formatLossKeyLabel('slider/proj_final/eyebrows'), 'eyebrows final proj');
+
+  const sections = groupLossKeys([
+    'slider/shift_norm',
+    'slider/shift_norm_final',
+    'slider/shift_ratio',
+    'slider/learned_shift_ratio',
+    'slider/proj_raw/eyebrows',
+    'slider/proj_final/eyebrows',
+  ]);
+  const byId = new Map(sections.map(section => [section.id, section]));
+  assert.deepEqual(
+    byId.get('slider-summary')?.entries.map(entry => entry.shortLabel),
+    ['shift', 'shift final', 'shift ratio', 'delivery'],
+  );
+  assert.deepEqual(
+    byId.get('slider-projection')?.entries.map(entry => entry.shortLabel),
+    ['eyebrows raw', 'eyebrows final'],
+  );
+
+  assert.equal(axisGroupForKey('slider/shift_norm').id, 'shift');
+  assert.equal(axisGroupForKey('slider/shift_norm_final').id, 'shift');
+  assert.equal(axisGroupForKey('slider/shift_ratio').id, 'decorr');
+  assert.equal(axisGroupForKey('slider/learned_shift_ratio').id, 'decorr');
+  assert.equal(axisGroupForKey('slider/proj_raw/eyebrows').id, 'proj');
+  assert.equal(axisGroupForKey('slider/proj_final/eyebrows').id, 'proj');
+});
