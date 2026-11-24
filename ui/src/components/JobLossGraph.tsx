@@ -1073,6 +1073,7 @@ export default function JobLossGraph({ job }: Props) {
             onClick={() => setSeriesPanelOpen(true)}
             className="flex items-center gap-1.5 rounded-md border border-gray-700 bg-gray-700/60 px-2 py-1 text-xs text-gray-200 hover:bg-gray-700"
             aria-haspopup="dialog"
+            aria-label="Choose which series to show"
             title="Choose which series to show"
           >
             <List className="h-3.5 w-3.5" />
@@ -1091,6 +1092,7 @@ export default function JobLossGraph({ job }: Props) {
                 : 'border-gray-700 bg-gray-700/60 text-gray-200 hover:bg-gray-700',
             )}
             aria-expanded={controlsOpen}
+            aria-label={controlsOpen ? 'Hide display controls' : 'Show display controls'}
             title={controlsOpen ? 'Hide display controls' : 'Show display controls'}
           >
             <SlidersHorizontal className="h-3.5 w-3.5" />
