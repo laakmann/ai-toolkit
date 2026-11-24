@@ -516,13 +516,16 @@ def decorrelate_direction(
                         dim=1
                     ).clamp_min(eps)
                     missed = (after_first - target_vec).abs() > tolerance
+                    already_ok = ((cosine * target_vec) >= 0) & (
+                        cosine.abs() <= target_vec.abs() + 1e-6
+                    )
                     low, high = (
                         ranges[i] if ranges[i] is not None else (0.0, 2.0)
                     )
                     at_bound = (strength <= float(low) + 1e-6) | (
                         strength >= float(high) - 1e-6
                     )
-                    freeze = active[i] & missed & at_bound
+                    freeze = active[i] & missed & at_bound & ~already_ok
                     if bool(freeze.any().item()):
                         iter_flags[i] = iter_flags[i] & ~freeze
                         unreachable |= freeze
@@ -542,6 +545,14 @@ def decorrelate_direction(
                 else:
                     target_vec = torch.full_like(after, float(target))
                 error = (after - target_vec).abs()
+                # A coupling already inside a same-signed target counts as
+                # satisfied; the solver intentionally leaves it alone.
+                within = ((after * target_vec) >= 0) & (
+                    after.abs() <= target_vec.abs() + 1e-6
+                )
+                error = torch.where(
+                    within, torch.zeros_like(error), error
+                )
                 error = torch.where(
                     active[i], error, torch.zeros_like(error)
                 )
@@ -990,10 +1001,11 @@ class ConceptSliderTrainer(DiffusionTrainer):
                     f"  warning: trait '{name}' is nearly collinear with the "
                     "slider direction; it cannot be separated by projection."
                 )
-        if residual > 0.5:
+        if residual < 0.5:
             self.print(
-                "  warning: the active traits span most of the slider "
-                "direction; little signal remains after removal."
+                "  warning: more than half of the slider direction was removed; "
+                "the traits may be broader than intended. Check the trait list "
+                "and strengths."
             )
         if converged < 0.8:
             self.print(

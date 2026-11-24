@@ -94,7 +94,7 @@ It reuses the frozen pass that already runs, so it costs no extra compute. Use i
 
 - **Overlap above 0.95** — the traits are nearly the same direction. Merge them or use paired images.
 - **A trait above 0.98 with the slider** — it is nearly collinear with the edit and cannot be separated by projection. Change the prompt pair or accept the coupling.
-- **Residual above 0.5** — the traits span most of the slider direction. Removing them leaves little signal; reduce the trait list or the strength.
+- **Residual below 0.5** — more than half of the slider direction was removed. The traits may be broader than intended; reduce the trait list or the strength.
 - **`decorr_converged` below 1** — the targets conflict or are out of reach. Check for two traits with incompatible targets, or a `strength_range` clamp.
 
 ## Recipes

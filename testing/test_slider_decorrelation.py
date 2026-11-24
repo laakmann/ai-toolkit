@@ -809,6 +809,17 @@ def test_joint_mode_is_order_invariant_at_trainer_level():
     print("  PASS test_joint_mode_is_order_invariant_at_trainer_level")
 
 
+def test_target_above_current_is_converged():
+    v = torch.tensor([1.0, 1.0])
+    a = torch.tensor([1.0, 0.0])
+    result = run_solver(
+        v, [a], [trait_spec("a", target=0.9)], solver="iterative"
+    )
+    assert bool(result.converged[0].item()) is True
+    assert abs(result.corr_final["a"][0] - 1 / math.sqrt(2)) < 1e-4
+    print("  PASS test_target_above_current_is_converged")
+
+
 def test_config_parses_decorrelation_mode():
     default = ConceptSliderTrainerConfig()
     assert default.decorrelation_mode == "auto", default.decorrelation_mode
@@ -894,6 +905,7 @@ if __name__ == "__main__":
     test_gating_excludes_inactive_trait()
     test_guard_keeps_original_when_removal_is_total()
     test_clamped_target_reports_not_converged()
+    test_target_above_current_is_converged()
     test_auto_resolves_joint_for_full_holds()
     test_joint_mode_is_order_invariant_at_trainer_level()
     test_config_parses_decorrelation_mode()
