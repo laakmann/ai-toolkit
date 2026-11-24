@@ -4,14 +4,19 @@ import {
   DEFAULT_MA_WINDOW,
   MA_WINDOW_MAX,
   MA_WINDOW_MIN,
+  axisGroupForKey,
   clampMaWindow,
   effectiveMaWindow,
   followTailRange,
   formatLossKeyLabel,
   formatLossSeriesLabel,
+  groupLossKeys,
+  isAuxiliarySeriesKey,
   maWindowToSlider,
+  metricDash,
   observationKnots,
   parseLossKey,
+  parseSliderKey,
   selectionEndsAtTail,
   seriesColor,
   seriesIdentityKey,
@@ -153,4 +158,138 @@ test('palette colours and trend patterns stay distinct', () => {
   assert.notDeepEqual(trendDash(0), trendDash(1));
   assert.equal(withAlpha('#4E79A7', 0.5), 'rgba(78,121,167,0.5)');
   assert.equal(withAlpha('rgba(10,20,30,1)', 0.25), 'rgba(10,20,30,0.25)');
+});
+
+test('slider keys parse into metric and trait name', () => {
+  assert.deepEqual(parseSliderKey('slider/corr_left/eyebrows'), {
+    metric: 'corr_left',
+    name: 'eyebrows',
+  });
+  assert.equal(parseSliderKey('slider/corr'), null);
+  assert.equal(parseSliderKey('learning_rate'), null);
+});
+
+test('short labels drop the metric once a section carries it', () => {
+  assert.equal(formatLossKeyLabel('slider/corr_left/eyebrows'), 'eyebrows (corr_left)');
+  assert.equal(formatLossKeyLabel('learning_rate'), 'lr');
+  assert.equal(formatLossKeyLabel('weight_noise_norm'), 'noise norm');
+  assert.equal(formatLossKeyLabel('loss/bad_state_guard/base_raw'), 'guard base raw');
+  assert.equal(formatLossKeyLabel('loss/reg_consistency/raw'), 'reg consistency raw');
+});
+
+test('one slider trait keeps one colour identity across metrics', () => {
+  assert.equal(
+    seriesIdentityKey('slider/corr/eyebrows'),
+    seriesIdentityKey('slider/corr_left/eyebrows'),
+  );
+  assert.notEqual(
+    seriesIdentityKey('slider/corr/eyebrows'),
+    seriesIdentityKey('slider/corr/freckles'),
+  );
+  // The metric is still visible in the dash.
+  assert.notDeepEqual(metricDash('corr_left'), metricDash('corr'));
+  assert.notDeepEqual(metricDash('strength'), metricDash('corr'));
+});
+
+test('series keys are grouped into metric-family sections', () => {
+  const sections = groupLossKeys([
+    'learning_rate',
+    'loss/loss',
+    'loss/anchor',
+    'loss/slider',
+    'loss_by_dataset/d10/ten/root/effective',
+    'loss_by_dataset/d2/two/root/effective',
+    'loss_by_dataset/d2/two/root/raw',
+    'slider/corr/eyebrows',
+    'slider/corr_left/eyebrows',
+    'slider/strength/eyebrows',
+    'val/loss',
+    'weight_norm',
+  ]);
+
+  assert.deepEqual(
+    sections.map(section => section.label),
+    [
+      'Global loss',
+      'Loss terms',
+      'Dataset loss',
+      'Dataset loss (raw)',
+      'Slider correlation',
+      'Slider residual',
+      'Slider strength',
+      'Training',
+    ],
+  );
+
+  const global = sections[0];
+  assert.deepEqual(
+    global.entries.map(entry => entry.shortLabel),
+    ['loss', 'val loss'],
+  );
+
+  // Dataset entries sort by sequence number, not lexicographically, and the
+  // chip only carries the dataset identity because the section says "loss".
+  const dataset = sections.find(section => section.id === 'dataset-effective');
+  assert.deepEqual(
+    dataset?.entries.map(entry => entry.shortLabel),
+    ['#2 two', '#10 ten'],
+  );
+
+  // Slider chips are just the trait name; the section carries the metric.
+  const corr = sections.find(section => section.id === 'slider-corr');
+  assert.deepEqual(
+    corr?.entries.map(entry => entry.shortLabel),
+    ['eyebrows'],
+  );
+
+  const training = sections.find(section => section.id === 'training');
+  assert.deepEqual(
+    training?.entries.map(entry => entry.shortLabel),
+    ['lr', 'weight norm'],
+  );
+});
+
+test('ambiguous short labels fall back to the full label', () => {
+  // Two unknown keys both shorten to the same thing in Other.
+  const sections = groupLossKeys(['foo/bar', 'foo/bar']);
+  assert.equal(sections[0].id, 'other');
+  assert.deepEqual(
+    sections[0].entries.map(entry => entry.shortLabel),
+    ['foo/bar', 'foo/bar'],
+  );
+});
+
+test('aux keys are recognised and grouped away from loss terms', () => {
+  assert.equal(isAuxiliarySeriesKey('loss/reg_consistency/raw'), true);
+  assert.equal(isAuxiliarySeriesKey('bad_state_guard/applied'), true);
+  assert.equal(isAuxiliarySeriesKey('loss/slider'), false);
+
+  const sections = groupLossKeys(['loss/reg_consistency/raw', 'loss/slider']);
+  assert.deepEqual(
+    sections.map(section => section.label),
+    ['Loss terms', 'Guards & regularisation'],
+  );
+});
+
+test('axis groups share one scale per metric family', () => {
+  const lossGroup = axisGroupForKey('loss/loss');
+  assert.equal(lossGroup.id, 'loss');
+  for (const key of [
+    'val/loss',
+    'loss/anchor',
+    'loss_by_dataset/d1/my-data/root/effective',
+    'additional_model_loss',
+  ]) {
+    assert.equal(axisGroupForKey(key).id, 'loss', key);
+  }
+
+  assert.equal(axisGroupForKey('slider/corr/eyebrows').id, 'corr');
+  assert.equal(axisGroupForKey('slider/corr_left/eyebrows').id, 'corr_left');
+  assert.equal(axisGroupForKey('slider/strength/eyebrows').id, 'strength');
+  assert.equal(axisGroupForKey('learning_rate').id, 'lr');
+  assert.equal(axisGroupForKey('weight_norm').id, 'norm');
+  assert.equal(axisGroupForKey('weight_noise_norm').id, 'norm');
+  assert.equal(axisGroupForKey('bad_state_guard/applied').id, 'guard');
+  assert.equal(axisGroupForKey('loss/reg_consistency/raw').id, 'reg_consistency');
+  assert.equal(axisGroupForKey('something_unknown').id, 'other');
 });

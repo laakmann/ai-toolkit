@@ -1024,6 +1024,32 @@ const docs: { [key: string]: ConfigDoc } = {
       </>
     ),
   },
+  'lossGraph.axisMode': {
+    title: 'Loss Graph Y Axis',
+    description: (
+      <>
+        How many Y axes the loss graph draws.
+        <br />
+        <br />
+        <strong>Per series</strong> gives every visible line its own axis. It is exact but unreadable past a handful of
+        series, because the axes stack along both sides of the plot.
+        <br />
+        <br />
+        <strong>Shared</strong> puts every line on one axis. This is the only mode that lets you compare a loss with a
+        correlation directly, but a large loss range can flatten everything else.
+        <br />
+        <br />
+        <strong>By metric</strong> gives each metric family its own axis: every loss (global, per-dataset, validation)
+        shares one, and <code>corr</code>, <code>corr_left</code>, <code>strength</code>, <code>lr</code>, and the guard
+        counters each get their own. Lines in a family are comparable; unrelated magnitudes no longer flatten each
+        other.
+        <br />
+        <br />
+        The choice is stored per job and per browser, so a phone can keep Shared while a desktop uses By metric.
+      </>
+    ),
+    href: '/docs?a=loss-graph',
+  },
 };
 
 export const getDoc = (key: string | null | undefined): ConfigDoc | null => {

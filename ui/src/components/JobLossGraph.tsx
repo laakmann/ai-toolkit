@@ -6,22 +6,30 @@ import { useMemo, useState, useEffect, useRef, useCallback } from 'react';
 import uPlot from 'uplot';
 import 'uplot/dist/uPlot.min.css';
 import { openConfirm } from '@/components/ConfirmModal';
-import { Check, ChevronDown } from 'lucide-react';
+import { List, SlidersHorizontal } from 'lucide-react';
 import classNames from 'classnames';
+import { SelectInput } from '@/components/formInputs';
+import LossSeriesPanel from '@/components/LossSeriesPanel';
 import {
+  AxisMode,
   DEFAULT_MA_WINDOW,
   MA_WINDOW_MAX,
   MA_WINDOW_MIN,
+  axisGroupForKey,
   clampMaWindow,
   formatLossKeyLabel,
   formatLossSeriesLabel,
   followTailRange,
+  groupLossKeys,
+  isAuxiliarySeriesKey,
   maWindowToSlider,
   metricDash,
   observationKnots,
   parseLossKey,
+  parseSliderKey,
   selectionEndsAtTail,
   seriesColor,
+  seriesIdentityKey,
   shouldShowObservationKnots,
   sliderToMaWindow,
   trailingMovingStatsWithNulls,
@@ -118,7 +126,7 @@ function emaWithNulls(ys: (number | null)[], alpha: number): (number | null)[] {
 interface PersistedSettings {
   smoothingMode: 'ema' | 'ma';
   useLogScale: boolean;
-  sharedAxis: boolean;
+  axisMode: AxisMode;
   followTail: boolean;
   showRawSeries: boolean;
   showAuxSeries: boolean;
@@ -131,6 +139,9 @@ interface PersistedSettings {
   maWindow: number;
   plotStride: number;
   clipOutliers: boolean;
+  showLegend: boolean;
+  controlsOpen: boolean;
+  collapsedSections: Record<string, boolean>;
   enabled: Record<string, boolean>;
 }
 
@@ -148,20 +159,13 @@ function hasFinitePoints(s: LossSeries | undefined): boolean {
   return false;
 }
 
-function isAuxiliarySeriesKey(key: string): boolean {
-  return key === 'bad_state_guard/applied'
-    || key.includes('/reg_consistency_effective')
-    || key.startsWith('loss/reg_consistency/')
-    || key.startsWith('loss/bad_state_guard/');
-}
-
 export default function JobLossGraph({ job }: Props) {
   const { series, lossKeys, status, refreshLoss, deleteRange } = useJobLossLog(job.id, 2000);
 
   // Controls
   const [smoothingMode, setSmoothingMode] = useState<'ema' | 'ma'>('ema');
   const [useLogScale, setUseLogScale] = useState(false);
-  const [sharedAxis, setSharedAxis] = useState(true);
+  const [axisMode, setAxisMode] = useState<AxisMode>('shared');
   const [followTail, setFollowTail] = useState(true);
   const [showRawSeries, setShowRawSeries] = useState(false);
   const [showAuxSeries, setShowAuxSeries] = useState(false);
@@ -171,6 +175,12 @@ export default function JobLossGraph({ job }: Props) {
   const [showRawPoints, setShowRawPoints] = useState(true);
   const [showObservationDots, setShowObservationDots] = useState(true);
   const [showConfidenceBand, setShowConfidenceBand] = useState(false);
+
+  // The legend duplicates the series drawer's names and colours, and on a phone
+  // it can eat most of the chart's height, so it starts hidden on small screens.
+  const [showLegend, setShowLegend] = useState(true);
+  const [controlsOpen, setControlsOpen] = useState(true);
+  const [collapsedSections, setCollapsedSections] = useState<Record<string, boolean>>({});
 
   // Number of recent valid samples used per series for central tendency.
   const [maWindow, setMaWindow] = useState(DEFAULT_MA_WINDOW);
@@ -185,12 +195,9 @@ export default function JobLossGraph({ job }: Props) {
     setMaInput(String(next));
   };
 
-  // Series selector collapses on mobile so many datasets stay manageable.
-  // Defaults to expanded on desktop after mount.
+  // The series selector is a drawer, so it starts closed on every screen size.
   const [seriesPanelOpen, setSeriesPanelOpen] = useState(false);
-  useEffect(() => {
-    setSeriesPanelOpen(window.matchMedia('(min-width: 768px)').matches);
-  }, []);
+  const closeSeriesPanel = useCallback(() => setSeriesPanelOpen(false), []);
 
   // UI-only downsample for rendering speed
   const [plotStride, setPlotStride] = useState(1);
@@ -219,6 +226,10 @@ export default function JobLossGraph({ job }: Props) {
   useEffect(() => {
     setHydrated(false);
     persistedEnabledRef.current = null;
+    const isDesktop = window.matchMedia('(min-width: 768px)').matches;
+    // Defaults that depend on screen size. A stored value below wins.
+    setControlsOpen(isDesktop);
+    setShowLegend(isDesktop);
     const key = settingsStorageKey();
     if (!key) {
       setHydrated(true);
@@ -227,7 +238,10 @@ export default function JobLossGraph({ job }: Props) {
     try {
       const raw = localStorage.getItem(key);
       if (raw) {
-        const s = JSON.parse(raw) as Partial<PersistedSettings> & { smoothing?: number };
+        const s = JSON.parse(raw) as Partial<PersistedSettings> & {
+          smoothing?: number;
+          sharedAxis?: boolean;
+        };
         if (s.smoothingMode === 'ema' || s.smoothingMode === 'ma') {
           setSmoothingMode(s.smoothingMode);
         } else if (
@@ -238,7 +252,12 @@ export default function JobLossGraph({ job }: Props) {
           setSmoothingMode('ma');
         }
         if (typeof s.useLogScale === 'boolean') setUseLogScale(s.useLogScale);
-        if (typeof s.sharedAxis === 'boolean') setSharedAxis(s.sharedAxis);
+        if (s.axisMode === 'series' || s.axisMode === 'shared' || s.axisMode === 'metric') {
+          setAxisMode(s.axisMode);
+        } else if (typeof s.sharedAxis === 'boolean') {
+          // Migration from the old boolean toggle.
+          setAxisMode(s.sharedAxis ? 'shared' : 'series');
+        }
         if (typeof s.followTail === 'boolean') setFollowTail(s.followTail);
         if (typeof s.showRawSeries === 'boolean') setShowRawSeries(s.showRawSeries);
         if (typeof s.showAuxSeries === 'boolean') setShowAuxSeries(s.showAuxSeries);
@@ -256,6 +275,11 @@ export default function JobLossGraph({ job }: Props) {
         }
         if (typeof s.plotStride === 'number') setPlotStride(s.plotStride);
         if (typeof s.clipOutliers === 'boolean') setClipOutliers(s.clipOutliers);
+        if (typeof s.showLegend === 'boolean') setShowLegend(s.showLegend);
+        if (typeof s.controlsOpen === 'boolean') setControlsOpen(s.controlsOpen);
+        if (s.collapsedSections && typeof s.collapsedSections === 'object') {
+          setCollapsedSections(s.collapsedSections);
+        }
         if (s.enabled && typeof s.enabled === 'object') {
           persistedEnabledRef.current = s.enabled;
           setEnabled(s.enabled);
@@ -276,7 +300,7 @@ export default function JobLossGraph({ job }: Props) {
       const payload: PersistedSettings = {
         smoothingMode,
         useLogScale,
-        sharedAxis,
+        axisMode,
         followTail,
         showRawSeries,
         showAuxSeries,
@@ -289,6 +313,9 @@ export default function JobLossGraph({ job }: Props) {
         maWindow,
         plotStride,
         clipOutliers,
+        showLegend,
+        controlsOpen,
+        collapsedSections,
         enabled,
       };
       localStorage.setItem(key, JSON.stringify(payload));
@@ -299,7 +326,7 @@ export default function JobLossGraph({ job }: Props) {
     hydrated,
     smoothingMode,
     useLogScale,
-    sharedAxis,
+    axisMode,
     followTail,
     showRawSeries,
     showAuxSeries,
@@ -312,6 +339,9 @@ export default function JobLossGraph({ job }: Props) {
     maWindow,
     plotStride,
     clipOutliers,
+    showLegend,
+    controlsOpen,
+    collapsedSections,
     enabled,
   ]);
 
@@ -366,12 +396,52 @@ export default function JobLossGraph({ job }: Props) {
     [visibleLossKeys, isSeriesSelected],
   );
 
+  // Sections the series drawer renders. Grouping the list by metric family is
+  // what keeps a run with many datasets and slider traits navigable.
+  const sections = useMemo(() => groupLossKeys(visibleLossKeys), [visibleLossKeys]);
+
+  const setKeysEnabled = useCallback((keys: string[], value: boolean) => {
+    setEnabled(prev => {
+      const next = { ...prev };
+      for (const key of keys) next[key] = value;
+      return next;
+    });
+  }, []);
+
+  const onlyKeys = useCallback(
+    (keys: string[]) => {
+      const keep = new Set(keys);
+      setEnabled(prev => {
+        const next = { ...prev };
+        for (const key of visibleLossKeys) next[key] = keep.has(key);
+        return next;
+      });
+    },
+    [visibleLossKeys],
+  );
+
+  const toggleKey = useCallback(
+    (key: string) => {
+      setEnabled(prev => ({ ...prev, [key]: !isSeriesSelected(key) }));
+    },
+    [isSeriesSelected],
+  );
+
+  const toggleSection = useCallback((id: string, open: boolean) => {
+    setCollapsedSections(prev => ({ ...prev, [id]: !open }));
+  }, []);
+
   // Assign colours by dataset sequence so d1/d2/... always use the first
   // palette slots. Hidden/aux global keys therefore never consume a dataset
   // colour. Keyed off lossKeys so toggling never repaints.
+  //
+  // Non-dataset keys are keyed by `seriesIdentityKey`, so a slider trait keeps
+  // one colour across correlation/residual/strength and the metric is carried
+  // by the dash instead.
   const { colorByKey, trendDashByKey } = useMemo(() => {
     const colors: Record<string, string> = {};
     const dashes: Record<string, number[]> = {};
+    const identitySlots = new Map<string, number>();
     let extra = 0;
 
     for (const key of lossKeys) {
@@ -390,8 +460,16 @@ export default function JobLossGraph({ job }: Props) {
         colors[key] = '#94A3B8';
         dashes[key] = trendDash(extra);
       } else {
-        colors[key] = seriesColor(24 + extra);
-        dashes[key] = trendDash(extra + 8);
+        const identity = seriesIdentityKey(key);
+        let slot = identitySlots.get(identity);
+        if (slot === undefined) {
+          slot = extra;
+          identitySlots.set(identity, slot);
+          extra += 1;
+        }
+        colors[key] = seriesColor(24 + slot);
+        dashes[key] = trendDash(slot + 8);
+        continue;
       }
       extra += 1;
     }
@@ -444,10 +522,27 @@ export default function JobLossGraph({ job }: Props) {
       return { key, keyLabel: keyLabelByKey[key] ?? key, mapAll, mapLog, positiveCount };
     });
 
-    // A shared log axis needs at least one series with positive samples.
-    // Non-positive points are dropped in log mode, exactly as they are on a
-    // per-series log axis today.
-    const sharedLogActive = sharedAxis && useLogScale && prepared.some(p => p.positiveCount >= 2);
+    // Each mode decides how many y-scales exist:
+    //  - shared: one neutral scale for everything
+    //  - series: one scale per key, coloured to match its line
+    //  - metric: one scale per metric family (loss, corr, corr_left, ...)
+    const scaleKeyFor = (key: string): string => {
+      if (axisMode === 'shared') return 'y';
+      if (axisMode === 'series') return `y::${key}`;
+      return `y::group:${axisGroupForKey(key).id}`;
+    };
+
+    const positiveByScale = new Map<string, number>();
+    for (const p of prepared) {
+      const scaleKey = scaleKeyFor(p.key);
+      positiveByScale.set(scaleKey, (positiveByScale.get(scaleKey) ?? 0) + p.positiveCount);
+    }
+    // A log scale needs at least one series with positive samples. Non-positive
+    // points are dropped in log mode, exactly as they were on a per-series axis.
+    const logByScale = new Map<string, boolean>();
+    for (const [scaleKey, positives] of positiveByScale) {
+      logByScale.set(scaleKey, useLogScale && positives >= 2);
+    }
 
     const makeScale = (scaleKey: string, logScale: boolean): uPlot.Scale => ({
       distr: logScale ? 3 : 1,
@@ -470,10 +565,34 @@ export default function JobLossGraph({ job }: Props) {
     const seriesConfigs: uPlot.Series[] = [{}]; // x
     const bands: uPlot.Band[] = [];
 
-    // Each metric gets its own y-scale (so unrelated magnitudes auto-range
-    // independently) plus a matching colored axis. With `sharedAxis` every
-    // series uses a single neutral `y` scale instead.
     const scales: uPlot.Scales = { x: { time: false } };
+
+    // One scale + axis per distinct scale key, in first-appearance order so the
+    // axis layout does not jump as keys arrive.
+    const allLoss = activeKeys.length > 0 && activeKeys.every(key => axisGroupForKey(key).id === 'loss');
+    const scaleMeta = new Map<string, { label: string; stroke: string; log: boolean }>();
+    for (const p of prepared) {
+      const scaleKey = scaleKeyFor(p.key);
+      if (scaleMeta.has(scaleKey)) continue;
+      const log = logByScale.get(scaleKey) ?? false;
+      let label: string;
+      if (axisMode === 'shared') {
+        label = log ? 'shared (log)' : useLogScale ? 'shared (linear)' : 'shared';
+        if (allLoss) label = label.replace('shared', 'shared loss');
+      } else {
+        label = axisMode === 'series' ? p.keyLabel : axisGroupForKey(p.key).label;
+        if (useLogScale && !log) label += ' (lin)';
+      }
+      scaleMeta.set(scaleKey, {
+        label,
+        stroke:
+          axisMode === 'series'
+            ? colorByKey[p.key] ?? seriesColor(0)
+            : 'rgba(255,255,255,0.55)',
+        log,
+      });
+    }
+
     const axes: uPlot.Axis[] = [
       {
         stroke: 'rgba(255,255,255,0.55)',
@@ -482,15 +601,32 @@ export default function JobLossGraph({ job }: Props) {
       },
     ];
 
-    if (sharedAxis) scales.y = makeScale('y', sharedLogActive);
+    let axisIndex = 0;
+    for (const [scaleKey, meta] of scaleMeta) {
+      scales[scaleKey] = makeScale(scaleKey, meta.log);
+      axes.push({
+        scale: scaleKey,
+        side: axisIndex % 2 === 0 ? 3 : 1, // alternate left / right
+        stroke: meta.stroke,
+        label: meta.label,
+        labelSize: axisMode === 'metric' ? 12 : 14,
+        // Only the first scale draws gridlines; overlaying grids from multiple
+        // independent scales would be unreadable.
+        grid: { show: axisIndex === 0, stroke: 'rgba(255,255,255,0.06)' },
+        ticks: { stroke: 'rgba(255,255,255,0.15)' },
+        size: axisMode === 'metric' ? 48 : 60,
+        values: (_u, ticks) => ticks.map(tk => formatNum(tk)),
+      });
+      axisIndex += 1;
+    }
 
     // Data columns belonging to each scale, for per-scale clip percentiles.
     const scaleArrays: Record<string, (number | null)[][]> = {};
 
     for (let ki = 0; ki < prepared.length; ki++) {
-      const { key, keyLabel, mapAll, mapLog, positiveCount } = prepared[ki];
-      const scaleKey = sharedAxis ? 'y' : `y::${key}`;
-      const useSeriesLogScale = sharedAxis ? sharedLogActive : useLogScale && positiveCount >= 2;
+      const { key, keyLabel, mapAll, mapLog } = prepared[ki];
+      const scaleKey = scaleKeyFor(key);
+      const useSeriesLogScale = logByScale.get(scaleKey) ?? false;
       const map = useSeriesLogScale ? mapLog : mapAll;
       const raw: (number | null)[] = xs.map(s => (map.has(s) ? (map.get(s) as number) : null));
       const movingStats = trailingMovingStatsWithNulls(raw, maWindow);
@@ -500,7 +636,8 @@ export default function JobLossGraph({ job }: Props) {
       const color = colorByKey[key] ?? seriesColor(0);
       const trendColor = withAlpha(color, 0.72);
       const keyInfo = parseLossKey(key);
-      const variantDash = metricDash(keyInfo.metric);
+      const sliderInfo = parseSliderKey(key);
+      const variantDash = metricDash(keyInfo.metric ?? sliderInfo?.metric ?? null);
       const trendLineDash = trendDashByKey[key] ?? trendDash(0);
 
       const visiblePointCount = raw.reduce<number>((n, v) => (v === null || !Number.isFinite(v) ? n : n + 1), 0);
@@ -651,40 +788,6 @@ export default function JobLossGraph({ job }: Props) {
 
       const bucket = scaleArrays[scaleKey] ?? (scaleArrays[scaleKey] = []);
       bucket.push(...colArrays);
-
-      if (!sharedAxis) {
-        scales[scaleKey] = makeScale(scaleKey, useSeriesLogScale);
-
-        axes.push({
-          scale: scaleKey,
-          side: ki % 2 === 0 ? 3 : 1, // alternate left / right
-          stroke: color,
-          label: useLogScale && !useSeriesLogScale ? `${keyLabel} (lin)` : keyLabel,
-          labelSize: 14,
-          // Only the first scale draws gridlines; overlaying grids from multiple
-          // independent scales would be unreadable.
-          grid: { show: ki === 0, stroke: 'rgba(255,255,255,0.06)' },
-          ticks: { stroke: 'rgba(255,255,255,0.15)' },
-          size: 60,
-          values: (_u, ticks) => ticks.map(tk => formatNum(tk)),
-        });
-      }
-    }
-
-    // One neutral axis for every series; the legend and series chips carry the
-    // per-series identity instead of the axis colours.
-    if (sharedAxis) {
-      axes.push({
-        scale: 'y',
-        side: 3,
-        stroke: 'rgba(255,255,255,0.55)',
-        label: sharedLogActive ? 'shared loss (log)' : useLogScale ? 'shared loss (linear)' : 'shared loss',
-        labelSize: 14,
-        grid: { show: true, stroke: 'rgba(255,255,255,0.06)' },
-        ticks: { stroke: 'rgba(255,255,255,0.15)' },
-        size: 60,
-        values: (_u, ticks) => ticks.map(tk => formatNum(tk)),
-      });
     }
 
     // y-domain clipping (2nd–98th percentile), computed per scale.
@@ -720,7 +823,7 @@ export default function JobLossGraph({ job }: Props) {
     plotStride,
     windowSize,
     useLogScale,
-    sharedAxis,
+    axisMode,
     showMovingAverage,
     showRawPoints,
     showObservationDots,
@@ -753,7 +856,7 @@ export default function JobLossGraph({ job }: Props) {
   // axis distribution changes. Data updates go through setData.
   const hasData = (built.data[0]?.length ?? 0) > 1;
   const structuralKey = useMemo(
-    () => `${activeKeys.join('|')}|mode=${smoothingMode}|trend=${showTrend}|ma=${showMovingAverage}|pts=${showRawPoints}|dots=${showObservationDots}|ci=${showConfidenceBand && smoothingMode === 'ma' && showMovingAverage}|log=${useLogScale}|shared=${sharedAxis}|has=${hasData}`,
+    () => `${activeKeys.join('|')}|mode=${smoothingMode}|trend=${showTrend}|ma=${showMovingAverage}|pts=${showRawPoints}|dots=${showObservationDots}|ci=${showConfidenceBand && smoothingMode === 'ma' && showMovingAverage}|log=${useLogScale}|axis=${axisMode}|legend=${showLegend}|has=${hasData}`,
     [
       activeKeys,
       smoothingMode,
@@ -763,7 +866,8 @@ export default function JobLossGraph({ job }: Props) {
       showObservationDots,
       showConfidenceBand,
       useLogScale,
-      sharedAxis,
+      axisMode,
+      showLegend,
       hasData,
     ],
   );
@@ -791,7 +895,7 @@ export default function JobLossGraph({ job }: Props) {
         drag: { x: true, y: false, setScale: true },
         points: { size: 6 },
       },
-      legend: { show: true },
+      legend: { show: showLegend },
       hooks: {
         setScale: [
           (u, key) => {
@@ -856,8 +960,8 @@ export default function JobLossGraph({ job }: Props) {
       // as new observations arrive.
       const followRange =
         followTailRef.current &&
-        selectionEndsAtTail(sx.max, prevFirst, prevLast, u.bbox.width)
-          ? followTailRange(sx.min, prevLast, nextLast)
+        selectionEndsAtTail(sx.max ?? null, prevFirst, prevLast, u.bbox.width)
+          ? followTailRange(sx.min ?? null, prevLast, nextLast)
           : null;
 
       u.setData(built.data, false);
@@ -942,12 +1046,19 @@ export default function JobLossGraph({ job }: Props) {
   const totalPoints = built.data[0]?.length ?? 0;
 
   return (
-    <div className="bg-gray-900 rounded-xl shadow-lg overflow-hidden border border-gray-800 flex flex-col h-full">
-      <div className="bg-gray-800 px-4 py-3 flex items-center justify-between shrink-0">
-        <div className="flex items-center gap-2">
-            <div className="h-2 w-2 rounded-full bg-blue-400" />
-            <h2 className="text-gray-100 text-sm font-medium">Loss graph</h2>
-            <span className="text-xs text-gray-400">
+    <div
+      className={classNames(
+        'flex min-h-full flex-col overflow-hidden rounded-xl border border-gray-800 bg-gray-900 shadow-lg',
+        // On desktop the series drawer sits on the right; shrink the card so
+        // the chart resizes instead of being covered.
+        seriesPanelOpen ? 'md:mr-[380px]' : '',
+      )}
+    >
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 bg-gray-800 px-3 py-2 sm:px-4">
+        <div className="flex min-w-0 items-center gap-2">
+          <div className="h-2 w-2 shrink-0 rounded-full bg-blue-400" />
+          <h2 className="text-sm font-medium text-gray-100">Loss graph</h2>
+          <span className="truncate text-xs text-gray-400">
             {status === 'loading' && 'Loading...'}
             {status === 'refreshing' && 'Refreshing...'}
             {status === 'error' && 'Error'}
@@ -956,20 +1067,50 @@ export default function JobLossGraph({ job }: Props) {
           </span>
         </div>
 
-        <button
-          type="button"
-          onClick={refreshLoss}
-          className="px-3 py-1 rounded-md text-xs bg-gray-700/60 hover:bg-gray-700 text-gray-200 border border-gray-700"
-        >
-          Refresh
-        </button>
+        <div className="flex shrink-0 items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setSeriesPanelOpen(true)}
+            className="flex items-center gap-1.5 rounded-md border border-gray-700 bg-gray-700/60 px-2 py-1 text-xs text-gray-200 hover:bg-gray-700"
+            aria-haspopup="dialog"
+            title="Choose which series to show"
+          >
+            <List className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Series</span>
+            <span className="text-[11px] text-gray-400">
+              {activeKeys.length}/{visibleLossKeys.length}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setControlsOpen(value => !value)}
+            className={classNames(
+              'flex items-center gap-1.5 rounded-md border px-2 py-1 text-xs',
+              controlsOpen
+                ? 'border-blue-500/30 bg-blue-500/10 text-blue-300 hover:bg-blue-500/15'
+                : 'border-gray-700 bg-gray-700/60 text-gray-200 hover:bg-gray-700',
+            )}
+            aria-expanded={controlsOpen}
+            title={controlsOpen ? 'Hide display controls' : 'Show display controls'}
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            <span className="hidden sm:inline">Controls</span>
+          </button>
+          <button
+            type="button"
+            onClick={refreshLoss}
+            className="rounded-md border border-gray-700 bg-gray-700/60 px-2 py-1 text-xs text-gray-200 hover:bg-gray-700"
+          >
+            Refresh
+          </button>
+        </div>
       </div>
 
-      {/* Chart */}
-      <div className="px-4 pt-4 pb-4 flex-1 min-h-0 flex flex-col">
+      {/* Chart + controls */}
+      <div className="flex min-h-0 flex-1 flex-col gap-2 p-2 sm:p-3">
         <div
-          className="bg-gray-950 rounded-lg border border-gray-800 relative select-none flex-1 min-h-0"
-          style={{ minHeight: 240 }}
+          className="relative flex min-h-0 flex-1 select-none flex-col overflow-hidden rounded-lg border border-gray-800 bg-gray-950"
+          style={{ minHeight: 'clamp(240px, 45vh, 560px)' }}
         >
           {!hasData ? (
             <div className="absolute inset-0 flex items-center justify-center text-sm text-gray-400">
@@ -1002,253 +1143,186 @@ export default function JobLossGraph({ job }: Props) {
             </>
           )}
         </div>
-      </div>
+        {controlsOpen && (
+          <div className="shrink-0 space-y-2 overflow-y-auto rounded-lg border border-gray-800 bg-gray-950 p-2 sm:p-3 md:max-h-[46vh]">
+            <div>
+              <div className="mb-1 flex items-center justify-between gap-2">
+                <span className="text-[11px] uppercase tracking-wide text-gray-500">Display</span>
+                <button
+                  type="button"
+                  onClick={() => setControlsOpen(false)}
+                  className="text-[11px] text-gray-500 hover:text-gray-300"
+                >
+                  Hide
+                </button>
+              </div>
+              <div className="flex flex-wrap items-end gap-1.5">
+                <ToggleButton checked={smoothingMode === 'ema'} onClick={() => setSmoothingMode('ema')} label="EMA" />
+                <ToggleButton
+                  checked={smoothingMode === 'ma'}
+                  onClick={() => setSmoothingMode('ma')}
+                  label="Moving avg"
+                />
+                <span className="mx-0.5 hidden h-5 w-px self-center bg-gray-800 sm:block" />
+                <SelectInput
+                  label="Y axis"
+                  docKey="lossGraph.axisMode"
+                  className="w-40"
+                  value={axisMode}
+                  onChange={value => setAxisMode(value as AxisMode)}
+                  options={[
+                    { value: 'series', label: 'Per series' },
+                    { value: 'shared', label: 'Shared' },
+                    { value: 'metric', label: 'By metric' },
+                  ]}
+                />
+                <ToggleButton checked={useLogScale} onClick={() => setUseLogScale(v => !v)} label="Log Y" />
+                <ToggleButton checked={clipOutliers} onClick={() => setClipOutliers(v => !v)} label="Clip outliers" />
+                <ToggleButton
+                  checked={followTail}
+                  onClick={() => setFollowTail(v => !v)}
+                  label="Follow latest"
+                  title="While a selected range reaches the newest point, grow its right edge as new observations arrive."
+                />
+                <ToggleButton
+                  checked={showLegend}
+                  onClick={() => setShowLegend(v => !v)}
+                  label="Legend"
+                  title="Show the legend below the chart. The series drawer already lists every name and colour."
+                />
+              </div>
+              <div className="mt-1.5 flex flex-wrap gap-1.5">
+                {smoothingMode === 'ema' ? (
+                  <ToggleButton checked={showTrend} onClick={() => setShowTrend(v => !v)} label="Trend" />
+                ) : (
+                  <>
+                    <ToggleButton
+                      checked={showRawPoints}
+                      onClick={() => setShowRawPoints(v => (showMovingAverage ? !v : true))}
+                      label="Raw points"
+                    />
+                    <ToggleButton
+                      checked={showMovingAverage}
+                      onClick={() => setShowMovingAverage(v => (showRawPoints ? !v : true))}
+                      label="MA line"
+                    />
+                    <ToggleButton
+                      checked={showConfidenceBand && showMovingAverage}
+                      onClick={() => setShowConfidenceBand(v => !v)}
+                      label="95% CI"
+                      disabled={!showMovingAverage}
+                    />
+                    <ToggleButton
+                      checked={showObservationDots && showMovingAverage}
+                      onClick={() => setShowObservationDots(v => !v)}
+                      label="Observation dots"
+                      disabled={!showMovingAverage}
+                    />
+                  </>
+                )}
+              </div>
+            </div>
 
-      {/* Controls */}
-      <div className="px-4 pb-2 shrink-0">
-        <div className="bg-gray-950 border border-gray-800 rounded-lg mb-3">
-          <button
-            type="button"
-            onClick={() => setSeriesPanelOpen(value => !value)}
-            className="flex w-full items-center justify-between gap-3 p-3 text-left"
-            aria-expanded={seriesPanelOpen}
-            aria-controls="loss-series-panel"
-          >
-            <span className="flex min-w-0 items-center gap-2">
-              <span className="text-xs text-gray-400">Series</span>
-              <span className="truncate text-xs text-gray-300">
-                {activeKeys.length} of {visibleLossKeys.length} shown
-              </span>
-              <span className="hidden truncate text-[11px] text-gray-500 sm:inline">
-                {activeKeys
-                  .slice(0, 4)
-                  .map(key => keyLabelByKey[key] ?? key)
-                  .join(', ')}
-                {activeKeys.length > 4 ? ` +${activeKeys.length - 4}` : ''}
-              </span>
-            </span>
-            <ChevronDown
-              className={classNames(
-                'h-4 w-4 shrink-0 text-gray-400 transition-transform',
-                seriesPanelOpen ? 'rotate-180' : '',
-              )}
-            />
-          </button>
-
-          {seriesPanelOpen && (
-            <div id="loss-series-panel" className="border-t border-gray-800 p-3">
-              {visibleLossKeys.length === 0 ? (
-                <div className="text-sm text-gray-400">No loss keys found yet.</div>
+            <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
+              {smoothingMode === 'ema' ? (
+                <div className="rounded border border-gray-800 bg-gray-900/40 p-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <label
+                      className="text-xs text-gray-400"
+                      title="Forward/backward retrospective EMA with an optional trend overlay. 95% CI bands are available in Moving Average mode."
+                    >
+                      EMA smoothing
+                    </label>
+                    <span className="text-xs text-gray-300">{emaSmoothing}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={emaSmoothing}
+                    onChange={e => setEmaSmoothing(Number(e.target.value))}
+                    className="mt-1 w-full accent-blue-500"
+                  />
+                </div>
               ) : (
-                <>
-                  <div className="mb-2 flex items-center justify-between gap-2">
-                    <span className="text-[11px] text-gray-500">Click a series to show or hide it.</span>
-                    <div className="flex gap-1.5">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setEnabled(prev => {
-                            const next = { ...prev };
-                            for (const key of visibleLossKeys) next[key] = true;
-                            return next;
-                          })
-                        }
-                        className="rounded border border-gray-700 px-2 py-0.5 text-[11px] text-gray-300 hover:bg-gray-800"
-                      >
-                        All
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setEnabled(prev => {
-                            const next = { ...prev };
-                            for (const key of visibleLossKeys) next[key] = false;
-                            return next;
-                          })
-                        }
-                        className="rounded border border-gray-700 px-2 py-0.5 text-[11px] text-gray-300 hover:bg-gray-800"
-                      >
-                        None
-                      </button>
+                <div className="rounded border border-gray-800 bg-gray-900/40 p-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <label
+                      className="text-xs text-gray-400"
+                      title="Trailing MA over recent points. The line starts only once the window is full, and a window wider than the run shrinks to half the run. 95% CI is the standard error of the windowed mean."
+                    >
+                      MA window
+                    </label>
+                    <div className="flex items-center gap-1">
+                      <input
+                        type="number"
+                        min={MA_WINDOW_MIN}
+                        max={MA_WINDOW_MAX}
+                        value={maInput}
+                        onChange={e => setMaInput(e.target.value)}
+                        onBlur={commitMaInput}
+                        onKeyDown={e => {
+                          if (e.key === 'Enter') e.currentTarget.blur();
+                        }}
+                        className="w-16 rounded border border-gray-700 bg-gray-900 px-1.5 py-0.5 text-right text-xs text-gray-200 focus:border-transparent focus:ring-2 focus:ring-gray-600"
+                        aria-label="Moving average window in points"
+                      />
+                      <span className="text-xs text-gray-300">pts</span>
                     </div>
                   </div>
-                  <div className="grid max-h-64 grid-cols-1 gap-1.5 overflow-y-auto pr-1 sm:grid-cols-2 xl:grid-cols-3">
-                    {visibleLossKeys.map(key => {
-                      const selected = isSeriesSelected(key);
-                      const color = colorByKey[key] ?? seriesColor(0);
-                      return (
-                        <button
-                          key={key}
-                          type="button"
-                          onClick={() => setEnabled(prev => ({ ...prev, [key]: !isSeriesSelected(key) }))}
-                          className={classNames(
-                            'flex min-w-0 items-center gap-2 rounded-md border px-2.5 py-1.5 text-left text-xs transition-colors',
-                            selected
-                              ? 'bg-gray-800/70 text-gray-100 border-gray-600'
-                              : 'bg-gray-900/40 text-gray-500 border-gray-800 hover:text-gray-300 hover:border-gray-700',
-                          )}
-                          style={
-                            selected
-                              ? { borderColor: withAlpha(color, 0.65), backgroundColor: withAlpha(color, 0.12) }
-                              : undefined
-                          }
-                          aria-pressed={selected}
-                          title={key}
-                        >
-                          <span
-                            className={classNames(
-                              'h-2.5 w-2.5 shrink-0 rounded-full border',
-                              selected ? 'border-transparent' : 'bg-transparent',
-                            )}
-                            style={{ backgroundColor: selected ? color : 'transparent', borderColor: color }}
-                          />
-                          <span className="min-w-0 flex-1 truncate">{keyLabelByKey[key] ?? key}</span>
-                          {selected && <Check className="h-3.5 w-3.5 shrink-0" style={{ color }} />}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1000}
+                    value={maWindowToSlider(maWindow)}
+                    onChange={e => setMaWindow(sliderToMaWindow(Number(e.target.value)))}
+                    className="mt-1 w-full accent-blue-500"
+                    aria-label="Moving average window"
+                  />
+                </div>
               )}
-            </div>
-          )}
-        </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-          <div className="bg-gray-950 border border-gray-800 rounded-lg p-3 md:col-span-2">
-            <label className="block text-xs text-gray-400 mb-2">Display</label>
-            <div className="flex flex-wrap gap-2">
-              <ToggleButton checked={smoothingMode === 'ema'} onClick={() => setSmoothingMode('ema')} label="EMA" />
-              <ToggleButton
-                checked={smoothingMode === 'ma'}
-                onClick={() => setSmoothingMode('ma')}
-                label="Moving avg"
-              />
-              {smoothingMode === 'ema' ? (
-                <ToggleButton checked={showTrend} onClick={() => setShowTrend(v => !v)} label="Trend" />
-              ) : (
-                <>
-                  <ToggleButton
-                    checked={showRawPoints}
-                    onClick={() => setShowRawPoints(v => (showMovingAverage ? !v : true))}
-                    label="Raw points"
-                  />
-                  <ToggleButton
-                    checked={showMovingAverage}
-                    onClick={() => setShowMovingAverage(v => (showRawPoints ? !v : true))}
-                    label="MA line"
-                  />
-                  <ToggleButton
-                    checked={showConfidenceBand && showMovingAverage}
-                    onClick={() => setShowConfidenceBand(v => !v)}
-                    label="95% CI"
-                    disabled={!showMovingAverage}
-                  />
-                  <ToggleButton
-                    checked={showObservationDots && showMovingAverage}
-                    onClick={() => setShowObservationDots(v => !v)}
-                    label="Observation dots"
-                    disabled={!showMovingAverage}
-                  />
-                </>
-              )}
-              <ToggleButton checked={showRawSeries} onClick={() => setShowRawSeries(v => !v)} label="Show raw series" />
-              <ToggleButton checked={showAuxSeries} onClick={() => setShowAuxSeries(v => !v)} label="Show aux series" />
-              <ToggleButton checked={useLogScale} onClick={() => setUseLogScale(v => !v)} label="Log Y" />
-              <ToggleButton checked={sharedAxis} onClick={() => setSharedAxis(v => !v)} label="Shared Y axis" />
-              <ToggleButton
-                checked={followTail}
-                onClick={() => setFollowTail(v => !v)}
-                label="Follow latest"
-                title="While a selected range reaches the newest point, grow its right edge as new observations arrive."
-              />
-              <ToggleButton checked={clipOutliers} onClick={() => setClipOutliers(v => !v)} label="Clip outliers" />
-            </div>
-          </div>
-
-          <div className="bg-gray-950 border border-gray-800 rounded-lg p-3">
-            {smoothingMode === 'ema' ? (
-              <>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="block text-xs text-gray-400">EMA smoothing</label>
-                  <span className="text-xs text-gray-300">{emaSmoothing}%</span>
+              <div className="rounded border border-gray-800 bg-gray-900/40 p-2">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs text-gray-400" title="UI-only downsample for huge runs.">
+                    Plot stride
+                  </label>
+                  <span className="text-xs text-gray-300">every {plotStride} pt</span>
                 </div>
                 <input
                   type="range"
-                  min={0}
-                  max={100}
-                  value={emaSmoothing}
-                  onChange={e => setEmaSmoothing(Number(e.target.value))}
-                  className="w-full accent-blue-500"
+                  min={1}
+                  max={20}
+                  value={plotStride}
+                  onChange={e => setPlotStride(Number(e.target.value))}
+                  className="mt-1 w-full accent-blue-500"
                 />
-                <div className="mt-2 text-[11px] text-gray-500">
-                  EMA is forward/backward (retrospective) with optional trend overlay. 95% CI bands are available in
-                  Moving Average mode.
-                </div>
-              </>
-            ) : (
-              <>
-                <div className="flex items-center justify-between gap-2 mb-1">
-                  <label className="block text-xs text-gray-400">Moving average window</label>
-                  <div className="flex items-center gap-1.5">
-                    <input
-                      type="number"
-                      min={MA_WINDOW_MIN}
-                      max={MA_WINDOW_MAX}
-                      value={maInput}
-                      onChange={e => setMaInput(e.target.value)}
-                      onBlur={commitMaInput}
-                      onKeyDown={e => {
-                        if (e.key === 'Enter') {
-                          e.currentTarget.blur();
-                        }
-                      }}
-                      className="w-20 rounded border border-gray-700 bg-gray-900 px-2 py-0.5 text-right text-xs text-gray-200 focus:border-transparent focus:ring-2 focus:ring-gray-600"
-                      aria-label="Moving average window in points"
-                    />
-                    <span className="text-xs text-gray-300">pts</span>
-                  </div>
-                </div>
-                <input
-                  type="range"
-                  min={0}
-                  max={1000}
-                  value={maWindowToSlider(maWindow)}
-                  onChange={e => setMaWindow(sliderToMaWindow(Number(e.target.value)))}
-                  className="w-full accent-blue-500"
-                  aria-label="Moving average window"
-                />
-                <div className="flex justify-between text-[10px] text-gray-500">
-                  <span>{MA_WINDOW_MIN} pts</span>
-                  <span>{MA_WINDOW_MAX.toLocaleString()} pts</span>
-                </div>
-                <div className="mt-1 text-[11px] text-gray-500">
-                  Trailing MA over recent points. The line starts only once the window is full, so volatile early
-                  steps no longer leak into it; a window wider than the run shrinks to half the run. 95% CI is the
-                  standard error of the windowed mean, and observation dots mark where the series was actually
-                  logged.
-                </div>
-              </>
-            )}
-          </div>
-
-          <div className="bg-gray-950 border border-gray-800 rounded-lg p-3">
-            <div className="flex items-center justify-between mb-1">
-              <label className="block text-xs text-gray-400">Plot stride</label>
-              <span className="text-xs text-gray-300">every {plotStride} pt</span>
+              </div>
             </div>
-            <input
-              type="range"
-              min={1}
-              max={20}
-              value={plotStride}
-              onChange={e => setPlotStride(Number(e.target.value))}
-              className="w-full accent-blue-500"
-            />
-            <div className="mt-2 text-[11px] text-gray-500">UI downsample for huge runs.</div>
           </div>
-        </div>
+        )}
       </div>
+
+      <LossSeriesPanel
+        open={seriesPanelOpen}
+        onClose={closeSeriesPanel}
+        sections={sections}
+        isSeriesSelected={isSeriesSelected}
+        colorByKey={colorByKey}
+        onToggleKey={toggleKey}
+        onSetKeys={setKeysEnabled}
+        onOnlyKeys={onlyKeys}
+        onAll={() => setKeysEnabled(visibleLossKeys, true)}
+        onNone={() => setKeysEnabled(visibleLossKeys, false)}
+        showRawSeries={showRawSeries}
+        onToggleRawSeries={() => setShowRawSeries(v => !v)}
+        showAuxSeries={showAuxSeries}
+        onToggleAuxSeries={() => setShowAuxSeries(v => !v)}
+        collapsedSections={collapsedSections}
+        onSetSectionOpen={toggleSection}
+        activeCount={activeKeys.length}
+        totalCount={visibleLossKeys.length}
+      />
 
       <style jsx global>{`
         .uplot,

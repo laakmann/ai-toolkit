@@ -26,6 +26,26 @@ function datasetMetricLabel(metric: string | null): string | null {
   return metric;
 }
 
+/** `slider/<metric>/<trait>` keys, e.g. `slider/corr_left/eyebrows`. */
+export interface SliderKeyInfo {
+  metric: string;
+  name: string;
+}
+
+export function parseSliderKey(key: string): SliderKeyInfo | null {
+  if (!key.startsWith('slider/')) return null;
+  const parts = key.slice('slider/'.length).split('/').filter(Boolean);
+  if (parts.length < 2) return null;
+  const metric = parts[0];
+  const name = parts.slice(1).join('/');
+  return { metric, name };
+}
+
+/** Humanize a metric path token: `base_raw` -> `base raw`. */
+function humanizeToken(token: string): string {
+  return token.replace(/_/g, ' ');
+}
+
 function datasetBaseLabel(info: LossKeyInfo): string {
   const bits: string[] = [];
   if (info.datasetSeq !== null) bits.push(`#${info.datasetSeq}`);
@@ -101,6 +121,24 @@ export function formatLossKeyLabel(key: string): string {
     return label;
   }
 
+  if (key === 'learning_rate') return 'lr';
+  if (key === 'weight_norm') return 'weight norm';
+  if (key === 'weight_noise_norm') return 'noise norm';
+  if (key === 'additional_model_loss') return 'additional model loss';
+
+  const slider = parseSliderKey(key);
+  if (slider) return `${slider.name} (${slider.metric})`;
+
+  if (key.startsWith('loss/bad_state_guard/')) {
+    return `guard ${humanizeToken(key.slice('loss/bad_state_guard/'.length))}`;
+  }
+  if (key.startsWith('bad_state_guard/')) {
+    return `guard ${humanizeToken(key.slice('bad_state_guard/'.length))}`;
+  }
+  if (key.startsWith('loss/reg_consistency/')) {
+    return `reg consistency ${humanizeToken(key.slice('loss/reg_consistency/'.length))}`;
+  }
+
   if (key.startsWith('loss/')) {
     const rest = key.slice('loss/'.length);
     if (rest.endsWith('/effective')) return `${rest.slice(0, -'/effective'.length)}/loss`;
@@ -135,6 +173,261 @@ export function formatLossSeriesLabel(key: string, variant: LossSeriesVariant): 
   }
 
   return formatLossKeyLabel(key);
+}
+
+/**
+ * Keys hidden unless the user opts into auxiliary series. Guards and
+ * regularisation terms are useful while debugging but flood the series list
+ * during a normal run.
+ */
+export function isAuxiliarySeriesKey(key: string): boolean {
+  return (
+    key === 'bad_state_guard/applied' ||
+    key.includes('/reg_consistency_effective') ||
+    key.startsWith('loss/reg_consistency/') ||
+    key.startsWith('loss/bad_state_guard/') ||
+    key.startsWith('bad_state_guard/')
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Series list sections
+// ---------------------------------------------------------------------------
+
+export interface LossSeriesEntry {
+  key: string;
+  /** Compact but unambiguous label, e.g. `#1 my-data (raw)`. */
+  label: string;
+  /** The part that distinguishes this entry inside its section. */
+  shortLabel: string;
+}
+
+export interface LossSeriesSection {
+  id: string;
+  label: string;
+  defaultOpen: boolean;
+  entries: LossSeriesEntry[];
+}
+
+export const LOSS_SECTION_ORDER = [
+  'global',
+  'loss-terms',
+  'dataset-effective',
+  'dataset-raw',
+  'dataset-reg',
+  'slider-corr',
+  'slider-corr-left',
+  'slider-strength',
+  'slider-other',
+  'training',
+  'guards',
+  'other',
+] as const;
+
+const TRAINING_KEYS = new Set([
+  'learning_rate',
+  'weight_norm',
+  'weight_noise_norm',
+  'additional_model_loss',
+]);
+
+function trainingShortLabel(key: string): string {
+  if (key === 'learning_rate') return 'lr';
+  if (key === 'weight_norm') return 'weight norm';
+  if (key === 'weight_noise_norm') return 'noise norm';
+  return 'extra model loss';
+}
+
+interface SectionPlacement {
+  id: string;
+  label: string;
+  defaultOpen: boolean;
+  shortLabel: string;
+}
+
+function sectionForKey(key: string): SectionPlacement {
+  if (key === 'loss/loss') {
+    return { id: 'global', label: 'Global loss', defaultOpen: true, shortLabel: 'loss' };
+  }
+  if (key === 'val/loss') {
+    return { id: 'global', label: 'Global loss', defaultOpen: true, shortLabel: 'val loss' };
+  }
+
+  const info = parseLossKey(key);
+  if (info.kind === 'dataset') {
+    // The dataset section is named by metric, so the chip only needs to say
+    // which dataset it belongs to.
+    const shortLabel = datasetBaseLabel(info);
+    if (info.metric === 'raw') {
+      return { id: 'dataset-raw', label: 'Dataset loss (raw)', defaultOpen: false, shortLabel };
+    }
+    if (info.metric === 'reg_consistency_effective') {
+      return {
+        id: 'dataset-reg',
+        label: 'Dataset reg consistency',
+        defaultOpen: false,
+        shortLabel,
+      };
+    }
+    return { id: 'dataset-effective', label: 'Dataset loss', defaultOpen: true, shortLabel };
+  }
+
+  const slider = parseSliderKey(key);
+  if (slider) {
+    if (slider.metric === 'corr') {
+      return { id: 'slider-corr', label: 'Slider correlation', defaultOpen: true, shortLabel: slider.name };
+    }
+    if (slider.metric === 'corr_left') {
+      return { id: 'slider-corr-left', label: 'Slider residual', defaultOpen: true, shortLabel: slider.name };
+    }
+    if (slider.metric === 'strength') {
+      return { id: 'slider-strength', label: 'Slider strength', defaultOpen: false, shortLabel: slider.name };
+    }
+    return { id: 'slider-other', label: 'Slider', defaultOpen: false, shortLabel: slider.name };
+  }
+
+  if (TRAINING_KEYS.has(key)) {
+    return {
+      id: 'training',
+      label: 'Training',
+      defaultOpen: false,
+      shortLabel: trainingShortLabel(key),
+    };
+  }
+
+  if (isAuxiliarySeriesKey(key)) {
+    let short = key;
+    if (short.startsWith('loss/')) short = short.slice('loss/'.length);
+    if (short.startsWith('bad_state_guard/')) short = short.slice('bad_state_guard/'.length);
+    return {
+      id: 'guards',
+      label: 'Guards & regularisation',
+      defaultOpen: false,
+      shortLabel: humanizeToken(short.replace(/\//g, ' ')),
+    };
+  }
+
+  if (key.startsWith('loss/')) {
+    return {
+      id: 'loss-terms',
+      label: 'Loss terms',
+      defaultOpen: true,
+      shortLabel: humanizeToken(key.slice('loss/'.length).replace(/\//g, ' ')),
+    };
+  }
+
+  return {
+    id: 'other',
+    label: 'Other',
+    defaultOpen: false,
+    shortLabel: formatLossKeyLabel(key),
+  };
+}
+
+/**
+ * Group the visible loss keys into sections the series panel can collapse.
+ *
+ * Section order is fixed so the list does not reshuffle as keys arrive. Inside
+ * a section, entries keep the caller's order except dataset sections, which
+ * sort numerically by dataset sequence. When two entries would show the same
+ * short label, both fall back to their full label so a chip is never ambiguous.
+ */
+export function groupLossKeys(keys: string[]): LossSeriesSection[] {
+  const byId = new Map<string, LossSeriesSection>();
+
+  for (const key of keys) {
+    const placement = sectionForKey(key);
+    let section = byId.get(placement.id);
+    if (!section) {
+      section = {
+        id: placement.id,
+        label: placement.label,
+        defaultOpen: placement.defaultOpen,
+        entries: [],
+      };
+      byId.set(placement.id, section);
+    }
+    section.entries.push({
+      key,
+      label: formatLossKeyLabel(key),
+      shortLabel: placement.shortLabel,
+    });
+  }
+
+  for (const section of byId.values()) {
+    if (section.id.startsWith('dataset-')) {
+      section.entries.sort((a, b) => {
+        const aSeq = parseLossKey(a.key).datasetSeq ?? Number.MAX_SAFE_INTEGER;
+        const bSeq = parseLossKey(b.key).datasetSeq ?? Number.MAX_SAFE_INTEGER;
+        return aSeq === bSeq ? a.label.localeCompare(b.label) : aSeq - bSeq;
+      });
+    }
+
+    const counts = new Map<string, number>();
+    for (const entry of section.entries) {
+      counts.set(entry.shortLabel, (counts.get(entry.shortLabel) ?? 0) + 1);
+    }
+    for (const entry of section.entries) {
+      if ((counts.get(entry.shortLabel) ?? 0) > 1) entry.shortLabel = entry.label;
+    }
+  }
+
+  return LOSS_SECTION_ORDER.map(id => byId.get(id)).filter(
+    (section): section is LossSeriesSection => section !== undefined,
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Y-axis grouping
+// ---------------------------------------------------------------------------
+
+export type AxisMode = 'series' | 'shared' | 'metric';
+
+export interface AxisGroup {
+  id: string;
+  label: string;
+}
+
+const AXIS_GROUPS = {
+  loss: { id: 'loss', label: 'loss' },
+  corr: { id: 'corr', label: 'corr' },
+  corr_left: { id: 'corr_left', label: 'corr_left' },
+  strength: { id: 'strength', label: 'strength' },
+  slider: { id: 'slider', label: 'slider' },
+  lr: { id: 'lr', label: 'lr' },
+  norm: { id: 'norm', label: 'norm' },
+  guard: { id: 'guard', label: 'guard' },
+  reg: { id: 'reg_consistency', label: 'reg consistency' },
+  other: { id: 'other', label: 'other' },
+} as const satisfies Record<string, AxisGroup>;
+
+/**
+ * Metric family used by the `By metric` axis mode. Everything that is a loss
+ * shares one axis (global, per-dataset, and extra-model losses); every other
+ * counter shares with its own kind only.
+ */
+export function axisGroupForKey(key: string): AxisGroup {
+  if (key === 'loss/loss' || key === 'val/loss' || key === 'additional_model_loss') {
+    return AXIS_GROUPS.loss;
+  }
+  if (key.startsWith('loss/reg_consistency/')) return AXIS_GROUPS.reg;
+  if (key.startsWith('loss/bad_state_guard/') || key.startsWith('bad_state_guard/')) {
+    return AXIS_GROUPS.guard;
+  }
+  if (key.startsWith('loss_by_dataset/')) return AXIS_GROUPS.loss;
+  if (key.startsWith('loss/')) return AXIS_GROUPS.loss;
+
+  const slider = parseSliderKey(key);
+  if (slider) {
+    if (slider.metric === 'corr') return AXIS_GROUPS.corr;
+    if (slider.metric === 'corr_left') return AXIS_GROUPS.corr_left;
+    if (slider.metric === 'strength') return AXIS_GROUPS.strength;
+    return AXIS_GROUPS.slider;
+  }
+
+  if (key === 'learning_rate') return AXIS_GROUPS.lr;
+  if (key === 'weight_norm' || key === 'weight_noise_norm') return AXIS_GROUPS.norm;
+  return AXIS_GROUPS.other;
 }
 
 export function clampMaWindow(value: number): number {
@@ -366,6 +659,10 @@ export function seriesIdentityKey(key: string): string {
     if (info.datasetSeq !== null) return `dataset:${info.datasetSeq}`;
     if (info.datasetLabel) return `dataset-label:${info.datasetLabel}`;
   }
+  // One trait keeps one colour across correlation, residual, and strength; the
+  // metric is told apart by the line dash instead.
+  const slider = parseSliderKey(key);
+  if (slider) return `slider-trait:${slider.name}`;
   return `key:${key}`;
 }
 
@@ -421,5 +718,8 @@ export function trendDash(index: number): number[] {
 export function metricDash(metric: string | null): number[] | undefined {
   if (metric === 'raw') return [7, 4];
   if (metric === 'reg_consistency_effective') return [2, 2];
+  // Slider traits share one colour across metrics, so the metric needs a dash.
+  if (metric === 'corr_left') return [6, 3];
+  if (metric === 'strength') return [2, 3];
   return undefined;
 }
