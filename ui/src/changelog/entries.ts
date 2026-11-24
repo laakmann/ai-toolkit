@@ -4,6 +4,29 @@ export const CHANGELOG_REPO_URL = 'https://github.com/laakmann/ai-toolkit';
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    id: 'slider-decorrelation-modes',
+    title: 'Slider decorrelation gets three solvers, honest diagnostics, and a calibration summary',
+    summary:
+      'Removing correlated traits no longer depends on guessing an order. `slider.decorrelation_mode` offers Auto, Joint, Iterative, and the original Sequential loop. Auto uses a joint solve for full holds, which removes overlapping traits once and makes positive and negative overlap behave the same. New `corr_raw`, `corr_final`, and summary keys show whether the correction actually worked, and a one-time calibration block names the traits that cannot be separated.',
+    bullets: [
+      '`slider.decorrelation_mode`: `auto` (default), `joint`, `iterative`, or `sequential`. Auto resolves to Joint when every trait is a full hold and to Iterative otherwise; the resolved mode is printed at startup.',
+      'Joint removes the whole span of active trait directions in one small solve. Order is irrelevant, two positively overlapping traits no longer over-remove each other, and an anti-correlated pair no longer restores part of the first trait.',
+      'Iterative repeats the correction until the targets settle, and auto-sorts by measured coupling. `slider.decorrelation_auto_order` turns the sort off; Sequential always keeps list order so older runs can be reproduced exactly.',
+      'A fixed `strength` is converted once into a target from the uncorrected coupling, so `0.5` removes half of the original coupling instead of compounding to full removal across passes.',
+      'New diagnostics: `slider/corr_raw/<trait>` (before), `slider/corr_final/<trait>` (after), `slider/decorr_residual`, `slider/decorr_max_corr`, `slider/trait_overlap_max`, `slider/decorr_passes`, and `slider/decorr_converged`. Sequential keeps the legacy `corr`/`corr_left` pair as well.',
+      'The first steps reuse the existing frozen pass to print one calibration block: per-trait raw coupling, the strongest overlap pair, the achievable residual, and warnings for collinear or unreachable traits. No extra model passes.',
+      'The Slider section has a Decorrelation selector and an Auto-order checkbox. Documents gains a "Decorrelation modes" article with recipes and a troubleshooting table.',
+    ],
+    date: '2026-11-24',
+    kind: 'feature',
+    area: 'slider',
+    commits: ['f979f2ab'],
+    where: [
+      { label: 'Job → Slider → Decorrelation', href: '/jobs' },
+      { label: 'Documents → Decorrelation modes', href: '/docs?a=decorrelation' },
+    ],
+  },
+  {
     id: 'loss-graph-grouped-series',
     title: 'The loss graph groups its series and gives like counters their own axis',
     summary:

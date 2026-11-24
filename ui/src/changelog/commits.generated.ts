@@ -5,12 +5,16 @@ import type { ChangelogCommit, ChangelogRange } from './types';
 export const CHANGELOG_BASE: ChangelogRange = {
   baseCommit: "4a7f28532ed6fe81d9f8c00718878bb3b8739015",
   baseVersion: "0.13.42",
-  headCommit: "8bc592e3c9a39d1fb68a85224c85f032de73dbb7",
+  headCommit: "f979f2abca52fab3ef04808b748f5c94a26ff913",
   branch: "test",
   generatedAt: "2026-11-24",
 };
 
 export const CHANGELOG_COMMITS: ChangelogCommit[] = [
+  { hash: "f979f2abca52fab3ef04808b748f5c94a26ff913", shortHash: "f979f2ab", date: "2026-11-24", type: "feat", scope: "slider", subject: "decorrelation solver modes, diagnostics, and calibration" },
+  { hash: "8c2033a5a4e0a7da7f7045f0ca3f384eb1966fc1", shortHash: "8c2033a5", date: "2026-11-24", type: "chore", scope: "ui", subject: "disambiguate loss legend labels for non-dataset series" },
+  { hash: "ae55678e3ec237aa845f4211ca9ddafda2a556bf", shortHash: "ae55678e", date: "2026-11-24", type: "chore", scope: "ui", subject: "label the loss graph header toggles" },
+  { hash: "2645afd0a4aca109f7e7d8767224f42a0791be99", shortHash: "2645afd0", date: "2026-11-24", type: "chore", scope: "changelog", subject: "record the loss graph grouping and axis modes" },
   { hash: "8bc592e3c9a39d1fb68a85224c85f032de73dbb7", shortHash: "8bc592e3", date: "2026-11-24", type: "feat", scope: "loss-graph", subject: "grouped series drawer and per-metric Y axes" },
   { hash: "9fe82aa2f8521b24debd07db6aa0bc6f45a2300d", shortHash: "9fe82aa2", date: "2026-11-24", type: "chore", scope: "changelog", subject: "record per-dataset slider traits and the trait editor" },
   { hash: "3d45c30f8aa3c17589856d20d17e696c3f018cba", shortHash: "3d45c30f", date: "2026-11-24", type: "feat", scope: "slider", subject: "per-dataset correlated traits and a full-width trait editor" },
