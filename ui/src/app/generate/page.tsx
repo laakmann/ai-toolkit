@@ -48,6 +48,7 @@ import { getGenerateDefaults, GenerateDefaults } from '@/app/jobs/new/options';
 import { useModelArchs } from '@/extensions/modelArchs';
 import GenerateFooter from '@/components/generate/GenerateFooter';
 import LoraBrowserModal, { LoraPick } from '@/components/generate/LoraBrowserModal';
+import LoraStrengthInput from '@/components/generate/LoraStrengthInput';
 
 interface ResultSettings {
   model: { [key: string]: any };
@@ -80,6 +81,17 @@ const qtypeOptions = [
 // everything the user set on the page survives a reload
 const STORAGE_KEY = 'aitk_generate_page';
 const ACTIVE_REQUEST_KEY = 'aitk_generate_active_request';
+const DEFAULT_SIDEBAR_WIDTH = 340;
+const MIN_SIDEBAR_WIDTH = 280;
+const MAX_SIDEBAR_WIDTH = 640;
+const clampSidebarWidth = (width: number): number => {
+  const viewportMax =
+    typeof window === 'undefined'
+      ? MAX_SIDEBAR_WIDTH
+      : Math.max(MIN_SIDEBAR_WIDTH, Math.round(window.innerWidth * 0.6));
+  const requested = Number.isFinite(width) ? Math.round(width) : DEFAULT_SIDEBAR_WIDTH;
+  return Math.min(Math.max(requested, MIN_SIDEBAR_WIDTH), Math.min(MAX_SIDEBAR_WIDTH, viewportMax));
+};
 interface PersistedState {
   arch?: string;
   model?: { [key: string]: any };
@@ -87,6 +99,7 @@ interface PersistedState {
   gpuId?: string;
   results?: ResultItem[];
   sidebarOpen?: boolean;
+  sidebarWidth?: number;
   cards?: { [key: string]: boolean };
 }
 const loadPersisted = (): PersistedState => {
@@ -372,6 +385,11 @@ function GeneratePageInner() {
   // clicked) result replaces it
   const [showPreview, setShowPreview] = useState<boolean>(!persisted.results?.length);
   const [sidebarOpen, setSidebarOpen] = useState<boolean>(persisted.sidebarOpen ?? true);
+  const [sidebarWidth, setSidebarWidth] = useState<number>(() =>
+    clampSidebarWidth(persisted.sidebarWidth ?? DEFAULT_SIDEBAR_WIDTH),
+  );
+  const [sidebarResizing, setSidebarResizing] = useState(false);
+  const sidebarResizeCleanupRef = useRef<(() => void) | null>(null);
   const [cards, setCards] = useState<{ [key: string]: boolean }>(persisted.cards || {});
   const [loraModalOpen, setLoraModalOpen] = useState(false);
   type LoraItem = { path: string; name: string; strength: number; disabled?: boolean };
@@ -385,6 +403,49 @@ function GeneratePageInner() {
   const cardOpen = (key: string) => cards[key] ?? true;
   const toggleCard = (key: string) => setCards(c => ({ ...c, [key]: !(c[key] ?? true) }));
   const resultUrl = (r: ResultItem) => `/api/files/${encodeFilePathForUrl(r.path)}`;
+
+  // Sidebar resize: pointermove/up live on window so dragging continues when
+  // the cursor leaves the narrow handle.
+  const startSidebarResize = (e: React.PointerEvent<HTMLDivElement>) => {
+    if (!sidebarOpen || e.button !== 0) return;
+    e.preventDefault();
+    const startX = e.clientX;
+    const startWidth = sidebarWidth;
+    const previousCursor = document.body.style.cursor;
+    const previousUserSelect = document.body.style.userSelect;
+    document.body.style.cursor = 'col-resize';
+    document.body.style.userSelect = 'none';
+    setSidebarResizing(true);
+
+    const onMove = (ev: PointerEvent) => {
+      // The sidebar sits on the right, so moving left makes it wider.
+      setSidebarWidth(clampSidebarWidth(startWidth + (startX - ev.clientX)));
+    };
+    const stop = () => {
+      window.removeEventListener('pointermove', onMove);
+      window.removeEventListener('pointerup', stop);
+      window.removeEventListener('pointercancel', stop);
+      document.body.style.cursor = previousCursor;
+      document.body.style.userSelect = previousUserSelect;
+      setSidebarResizing(false);
+      sidebarResizeCleanupRef.current = null;
+    };
+
+    sidebarResizeCleanupRef.current?.();
+    sidebarResizeCleanupRef.current = stop;
+    window.addEventListener('pointermove', onMove);
+    window.addEventListener('pointerup', stop);
+    window.addEventListener('pointercancel', stop);
+  };
+
+  useEffect(() => () => sidebarResizeCleanupRef.current?.(), []);
+
+  // Keep a persisted width usable when the window gets smaller.
+  useEffect(() => {
+    const onViewportResize = () => setSidebarWidth(w => clampSidebarWidth(w));
+    window.addEventListener('resize', onViewportResize);
+    return () => window.removeEventListener('resize', onViewportResize);
+  }, []);
 
   useEffect(() => {
     if (!notice) return;
@@ -464,14 +525,24 @@ function GeneratePageInner() {
   // persist on every change (small payload; results capped)
   useEffect(() => {
     try {
-      const state: PersistedState = { arch, model, sample, gpuId, results: results.slice(0, 60), sidebarOpen, cards };
+      const state: PersistedState = {
+        arch,
+        model,
+        sample,
+        gpuId,
+        results: results.slice(0, 60),
+        sidebarOpen,
+        sidebarWidth,
+        cards,
+      };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     } catch {
       // storage full or unavailable: nothing to do
     }
-  }, [arch, model, sample, gpuId, results, sidebarOpen, cards]);
+  }, [arch, model, sample, gpuId, results, sidebarOpen, sidebarWidth, cards]);
   const [frameIdx, setFrameIdx] = useState(0);
   const [frameCount, setFrameCount] = useState(1);
+  const [hasFrames, setHasFrames] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const framesRef = useRef<ImageData[]>([]);
   const abortRef = useRef<AbortController | null>(null);
@@ -580,6 +651,7 @@ function GeneratePageInner() {
               const img = latentToImage(header, data, preview);
               if (img) {
                 framesRef.current = img.frameData.map(px => new ImageData(px, img.width, img.height));
+                setHasFrames(true);
                 setFrameCount(img.frames);
                 drawFrame(frameIdx);
                 if (!shownPreview) {
@@ -604,9 +676,7 @@ function GeneratePageInner() {
               seconds: header.seconds,
               steps: header.steps,
               prompt:
-                typeof resultSettings?.sample?.prompt === 'string'
-                  ? resultSettings.sample.prompt
-                  : startInfo.prompt,
+                typeof resultSettings?.sample?.prompt === 'string' ? resultSettings.sample.prompt : startInfo.prompt,
               arch: startInfo.arch,
               settings: resultSettings ? snapshotSettings(resultSettings, header.seed) : undefined,
             };
@@ -632,6 +702,7 @@ function GeneratePageInner() {
     setError(null);
     setProgress(null);
     framesRef.current = [];
+    setHasFrames(false);
     setFrameCount(1);
     setFrameIdx(0);
     // keep whatever is on the stage until the first latent of this run
@@ -768,6 +839,10 @@ function GeneratePageInner() {
   };
 
   const modality = entry?.modality || 'image';
+  const progressPercent =
+    progress?.total && progress.total > 0
+      ? Math.min(100, Math.max(0, Math.round((progress.step / progress.total) * 100)))
+      : null;
   const footerStatus = running
     ? statusLine || 'Generating'
     : error
@@ -907,9 +982,10 @@ function GeneratePageInner() {
                   {running ? statusLine : selected ? resultSummary(selected) : ''}
                 </span>
                 {progress ? (
-                  <span className="text-gray-400 shrink-0">
+                  <span className="text-gray-400 shrink-0 tabular-nums">
                     step {progress.step}
-                    {progress.total ? `/${progress.total}` : ''} · {progress.elapsed.toFixed(1)}s
+                    {progress.total ? `/${progress.total}` : ''}
+                    {progressPercent !== null ? ` · ${progressPercent}%` : ''} · {progress.elapsed.toFixed(1)}s
                   </span>
                 ) : null}
                 <div className="flex-1" />
@@ -967,7 +1043,26 @@ function GeneratePageInner() {
               {/* live latent preview: shown while generating (or when nothing is selected) */}
               <div className={`absolute inset-3 flex items-center justify-center ${showPreview ? '' : 'hidden'}`}>
                 <canvas ref={canvasRef} className="max-w-full max-h-full rounded" style={{ imageRendering: 'auto' }} />
-                {!running && framesRef.current.length === 0 && (
+                {running && !hasFrames && (
+                  <div className="absolute inset-0 flex flex-col items-center justify-center gap-1 pointer-events-none">
+                    {progressPercent !== null ? (
+                      <div className="text-4xl font-semibold text-gray-200 tabular-nums">{progressPercent}%</div>
+                    ) : (
+                      <Loader2 className="w-7 h-7 animate-spin text-blue-400" />
+                    )}
+                    <div className="text-xs text-gray-400 tabular-nums">
+                      {progress
+                        ? `${progress.total ? `step ${progress.step} / ${progress.total} · ` : ''}${progress.elapsed.toFixed(1)}s`
+                        : 'Preparing…'}
+                    </div>
+                  </div>
+                )}
+                {running && hasFrames && (
+                  <div className="absolute bottom-2 right-2 rounded border border-gray-700/60 bg-gray-950/75 px-1.5 py-0.5 text-[11px] font-medium text-gray-200 tabular-nums pointer-events-none">
+                    {progressPercent !== null ? `${progressPercent}%` : 'Rendering…'}
+                  </div>
+                )}
+                {!running && !hasFrames && (
                   <div className="absolute text-gray-600 text-sm">Your generation will appear here</div>
                 )}
               </div>
@@ -1030,9 +1125,15 @@ function GeneratePageInner() {
                     className={`h-16 w-16 shrink-0 rounded-md overflow-hidden border-2 ${showPreview ? 'border-blue-500' : 'border-transparent hover:border-gray-600'} bg-gray-800 relative flex items-center justify-center`}
                   >
                     <canvas ref={thumbRef} className="max-w-full max-h-full" />
-                    <span className="absolute bottom-0.5 right-0.5 rounded bg-gray-950/80 p-0.5">
-                      <Loader2 className="w-3 h-3 animate-spin text-blue-400" />
-                    </span>
+                    {progressPercent !== null ? (
+                      <span className="absolute bottom-0.5 right-0.5 rounded bg-gray-950/80 px-1 py-0.5 text-[10px] font-medium text-gray-100 tabular-nums">
+                        {progressPercent}%
+                      </span>
+                    ) : (
+                      <span className="absolute bottom-0.5 right-0.5 rounded bg-gray-950/80 p-0.5">
+                        <Loader2 className="w-3 h-3 animate-spin text-blue-400" />
+                      </span>
+                    )}
                   </button>
                 )}
                 {results.length === 0 && !running ? (
@@ -1103,7 +1204,39 @@ function GeneratePageInner() {
           </div>
 
           {/* ---- right: collapsible model + prompt sidebar ---- */}
-          <div className={`relative shrink-0 transition-[width] duration-200 ${sidebarOpen ? 'w-[340px]' : 'w-0'}`}>
+          <div
+            className={`relative shrink-0 ${sidebarResizing ? '' : 'transition-[width] duration-200'}`}
+            style={{ width: sidebarOpen ? sidebarWidth : 0, maxWidth: sidebarOpen ? '60vw' : undefined }}
+          >
+            {sidebarOpen && (
+              <div
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="Resize settings sidebar"
+                aria-valuenow={sidebarWidth}
+                aria-valuemin={MIN_SIDEBAR_WIDTH}
+                aria-valuemax={MAX_SIDEBAR_WIDTH}
+                title="Drag to resize · double-click to reset"
+                tabIndex={0}
+                onPointerDown={startSidebarResize}
+                onDoubleClick={() => setSidebarWidth(clampSidebarWidth(DEFAULT_SIDEBAR_WIDTH))}
+                onKeyDown={e => {
+                  if (e.key === 'ArrowLeft') {
+                    e.preventDefault();
+                    setSidebarWidth(w => clampSidebarWidth(w + 20));
+                  } else if (e.key === 'ArrowRight') {
+                    e.preventDefault();
+                    setSidebarWidth(w => clampSidebarWidth(w - 20));
+                  } else if (e.key === 'Home') {
+                    e.preventDefault();
+                    setSidebarWidth(clampSidebarWidth(DEFAULT_SIDEBAR_WIDTH));
+                  }
+                }}
+                className={`absolute left-0 top-0 bottom-0 z-10 w-1.5 -translate-x-1/2 cursor-col-resize focus:outline-none focus-visible:bg-blue-500/50 ${
+                  sidebarResizing ? 'bg-blue-500/60' : 'bg-gray-800/50 hover:bg-blue-500/40'
+                }`}
+              />
+            )}
             <button
               type="button"
               onClick={() => setSidebarOpen(o => !o)}
@@ -1230,16 +1363,12 @@ function GeneratePageInner() {
                           >
                             {loraDisplayLabel(l.path, l.name)}
                           </span>
-                          <input
-                            type="number"
-                            step={0.05}
-                            min={-2}
-                            max={3}
+                          <LoraStrengthInput
                             value={l.strength}
-                            onChange={e => {
-                              const v = parseFloat(e.target.value);
+                            ariaLabel={`Strength for ${loraDisplayLabel(l.path, l.name)}`}
+                            onChange={v => {
                               const next = [...loras];
-                              next[i] = { ...l, strength: isNaN(v) ? 0 : v };
+                              next[i] = { ...l, strength: v };
                               setLoras(next);
                             }}
                             className="w-16 text-xs px-1.5 py-0.5 bg-gray-950 border border-gray-700 rounded text-gray-100 text-right"

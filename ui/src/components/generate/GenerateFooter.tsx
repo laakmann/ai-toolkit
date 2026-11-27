@@ -52,18 +52,27 @@ export default function GenerateFooter({ jobId, status, busy, progress }: Props)
         className="w-full flex items-center gap-2 px-3 h-9 text-xs text-gray-300 hover:bg-gray-800/60"
         title={open ? 'Hide log' : 'Show log'}
       >
-        {busy ? <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-400 shrink-0" /> : <span className="w-2 h-2 rounded-full bg-green-500 shrink-0" />}
+        {busy ? (
+          <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-400 shrink-0" />
+        ) : (
+          <span className="w-2 h-2 rounded-full bg-green-500 shrink-0" />
+        )}
         <span className="truncate flex-1 text-left font-mono">{status}</span>
         {progress?.total ? (
-          <span className="text-gray-500 shrink-0">
+          <span className="text-gray-500 shrink-0 tabular-nums">
             {progress.step}/{progress.total}
+            {pct !== null ? ` · ${Math.round(pct)}%` : ''}
           </span>
         ) : null}
         {open ? <ChevronDown className="w-4 h-4 shrink-0" /> : <ChevronUp className="w-4 h-4 shrink-0" />}
       </button>
       {open && (
         <div className="h-[40vh] bg-gray-950 border-t border-gray-800 relative">
-          <div ref={logRef} onScroll={handleScroll} className="absolute inset-0 overflow-y-auto p-3 text-[11px] leading-4 text-gray-300 font-mono">
+          <div
+            ref={logRef}
+            onScroll={handleScroll}
+            className="absolute inset-0 overflow-y-auto p-3 text-[11px] leading-4 text-gray-300 font-mono"
+          >
             {!jobId && <div className="text-gray-500">No engine job.</div>}
             {jobId && logStatus === 'loading' && !log && <div className="text-gray-500">Loading log…</div>}
             {jobId && logStatus === 'error' && <div className="text-rose-400">Error loading log</div>}
