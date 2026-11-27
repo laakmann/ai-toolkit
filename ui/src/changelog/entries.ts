@@ -4,6 +4,27 @@ export const CHANGELOG_REPO_URL = 'https://github.com/laakmann/ai-toolkit';
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    id: 'media-read-keys-under-password',
+    title: 'Media keeps working with a password set',
+    summary:
+      'The upstream security sync makes image, file, and audio reads use a short-lived read key when `AI_TOOLKIT_AUTH` is set. Evaluate thumbnails now pass that key, so they no longer fail behind a password.',
+    bullets: [
+      'Reads under `/api/img/`, `/api/files/`, and `/api/audio/art/` use a rolling key fetched from `/api/auth`; URLs built with `encodeFilePathForUrl` include it automatically. Set `AI_TOOLKIT_DISABLE_READ_PROTECTION=1` to keep the old open-read behavior.',
+      'Writes under those prefixes now require the bearer token, and the caption and delete routes no longer accept paths that escape the dataset root.',
+      'Evaluate activity, image browser, and run-list thumbnails pass `thumb=1` through the encoder instead of appending it after the key.',
+      'The same sync brings training fixes: continuous merge reinitializes LoRA-down and drops stale optimizer state, optimal-noise pairing is faster, self-correction noise is deterministic and tapered, merged LoRAs keep their dtype, and the TIPSv2 loader no longer reads `config.json`.',
+    ],
+    date: '2026-11-27',
+    kind: 'fix',
+    area: 'ui',
+    commits: ['8181f954'],
+    where: [
+      { label: 'Evaluate', href: '/evaluate' },
+      { label: 'Generate', href: '/generate' },
+    ],
+    configKeys: ['AI_TOOLKIT_AUTH', 'AI_TOOLKIT_DISABLE_READ_PROTECTION'],
+  },
+  {
     id: 'generate-queue-and-engine-off-review',
     title: 'Generate: queue requests, auto-start the engine, and review results while it is off',
     summary:

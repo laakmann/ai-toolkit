@@ -3,14 +3,17 @@
 import type { ChangelogCommit, ChangelogRange } from './types';
 
 export const CHANGELOG_BASE: ChangelogRange = {
-  baseCommit: "4a7f28532ed6fe81d9f8c00718878bb3b8739015",
-  baseVersion: "0.13.42",
-  headCommit: "c43320b3b5ee0a9890999f41bca733e2014a3a28",
+  baseCommit: "89680b0e84a6aa0540d44b93025056b128369e54",
+  baseVersion: "0.13.43",
+  headCommit: "f67e4048c1ace0f74ac32279cb0f97707ea377e6",
   branch: "test",
   generatedAt: "2026-11-27",
 };
 
 export const CHANGELOG_COMMITS: ChangelogCommit[] = [
+  { hash: "f67e4048c1ace0f74ac32279cb0f97707ea377e6", shortHash: "f67e4048", date: "2026-11-27", type: "test", scope: "ui", subject: "import formatBytes without the app alias" },
+  { hash: "8181f9549604c2b073b061736434a9b704dd6151", shortHash: "8181f954", date: "2026-11-27", type: "fix", scope: "ui", subject: "send the read key with evaluate thumbnails" },
+  { hash: "71515de1895f3edfdccbdca38bb4cde059995923", shortHash: "71515de1", date: "2026-11-27", type: "chore", scope: "changelog", subject: "record Generate queueing and engine-off review" },
   { hash: "c43320b3b5ee0a9890999f41bca733e2014a3a28", shortHash: "c43320b3", date: "2026-11-27", type: "feat", scope: "generate", subject: "queue generations and allow engine-off review" },
   { hash: "1a8039888af62650d3a2f4009e87cf31878e9228", shortHash: "1a803988", date: "2026-11-27", type: "chore", scope: "changelog", subject: "record Generate LoRA, progress, and sidebar improvements" },
   { hash: "f94e4adc2a31aa51ea5eb2aa0a39b4bdba0c9d03", shortHash: "f94e4adc", date: "2026-11-27", type: "feat", scope: "generate", subject: "fix negative LoRA strengths and add render progress" },
