@@ -4,6 +4,25 @@ export const CHANGELOG_REPO_URL = 'https://github.com/laakmann/ai-toolkit';
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    id: 'job-storage-usage',
+    title: 'Jobs show how much disk space they use',
+    summary:
+      'The queue and the Job Overview show checkpoint and sample output sizes in human-readable units. The queue column shows the total; the overview breaks it into checkpoints, sample output, and total.',
+    bullets: [
+      'Storage counts checkpoint files plus sample output (`samples/`, `samples_batch/`, `previews/`, and inference `outputs/`); logs and configs are not included.',
+      'Sizes are cached for 30 seconds, so the queue can keep polling without walking every job folder on each refresh.',
+      'A job without a folder shows a dash in the queue and no storage row on the overview.',
+    ],
+    date: '2026-11-26',
+    kind: 'feature',
+    area: 'ui',
+    commits: ['0f1e0ac5'],
+    where: [
+      { label: 'Queue', href: '/jobs' },
+      { label: 'Job → Overview', href: '/jobs' },
+    ],
+  },
+  {
     id: 'slider-decorrelation-modes',
     title: 'Slider decorrelation gets three solvers, honest diagnostics, and a calibration summary',
     summary:

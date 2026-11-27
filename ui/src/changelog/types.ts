@@ -1,4 +1,4 @@
-export type ChangelogArea = 'losses' | 'training' | 'datasets' | 'ui' | 'reliability';
+export type ChangelogArea = 'losses' | 'training' | 'datasets' | 'slider' | 'ui' | 'reliability';
 
 export type ChangelogKind = 'feature' | 'improvement' | 'fix' | 'performance';
 
@@ -63,6 +63,7 @@ export const CHANGELOG_AREA_LABELS: Record<ChangelogArea, string> = {
   losses: 'Losses',
   training: 'Training',
   datasets: 'Datasets',
+  slider: 'Slider',
   ui: 'UI',
   reliability: 'Reliability',
 };

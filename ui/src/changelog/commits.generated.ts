@@ -5,12 +5,14 @@ import type { ChangelogCommit, ChangelogRange } from './types';
 export const CHANGELOG_BASE: ChangelogRange = {
   baseCommit: "4a7f28532ed6fe81d9f8c00718878bb3b8739015",
   baseVersion: "0.13.42",
-  headCommit: "8b5de57f72b2abbfddaca263b070ee56e0eaa410",
+  headCommit: "0f1e0ac5b3e992344e228935b197a8d46ee5b343",
   branch: "test",
-  generatedAt: "2026-11-24",
+  generatedAt: "2026-11-26",
 };
 
 export const CHANGELOG_COMMITS: ChangelogCommit[] = [
+  { hash: "0f1e0ac5b3e992344e228935b197a8d46ee5b343", shortHash: "0f1e0ac5", date: "2026-11-26", type: "feat", scope: "ui", subject: "show job storage in queue and overview" },
+  { hash: "c6ec809ccfc31ca34dddadb2bed17b059aca8746", shortHash: "c6ec809c", date: "2026-11-24", type: "chore", scope: "changelog", subject: "record the slider shift and delivery metrics" },
   { hash: "8b5de57f72b2abbfddaca263b070ee56e0eaa410", shortHash: "8b5de57f", date: "2026-11-24", type: "feat", scope: "slider", subject: "log shift magnitude and delivery metrics" },
   { hash: "0d6299e63d4061d0668fe4bdfde50810ab55fab4", shortHash: "0d6299e6", date: "2026-11-24", type: "docs", scope: "slider", subject: "clarify push ordering in the decorrelation article" },
   { hash: "170c5653e8623ac21918e366c2d0b60344ae545e", shortHash: "170c5653", date: "2026-11-24", type: "chore", scope: "changelog", subject: "reference the decorrelation convergence fix" },
