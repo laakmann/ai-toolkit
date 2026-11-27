@@ -47,8 +47,20 @@ import { isMac } from '@/helpers/basic';
 import { getGenerateDefaults, GenerateDefaults } from '@/app/jobs/new/options';
 import { useModelArchs } from '@/extensions/modelArchs';
 import GenerateFooter from '@/components/generate/GenerateFooter';
+import GenerateQueueCard from '@/components/generate/GenerateQueueCard';
 import LoraBrowserModal, { LoraPick } from '@/components/generate/LoraBrowserModal';
 import LoraStrengthInput from '@/components/generate/LoraStrengthInput';
+import {
+  appendQueueItem,
+  createQueueItem,
+  dropQueueItem,
+  loadQueue,
+  nextPendingQueueItem,
+  patchQueueItem,
+  queueCounts,
+  saveQueue,
+  type GenerateQueueItem,
+} from '@/components/generate/generateQueue';
 
 interface ResultSettings {
   model: { [key: string]: any };
@@ -100,6 +112,7 @@ interface PersistedState {
   results?: ResultItem[];
   sidebarOpen?: boolean;
   sidebarWidth?: number;
+  autoStartEngine?: boolean;
   cards?: { [key: string]: boolean };
 }
 const loadPersisted = (): PersistedState => {
@@ -180,6 +193,20 @@ function GeneratePageInner() {
   const persisted = useMemo(loadPersisted, []);
   const [gpuId, setGpuId] = useState<string>(persisted.gpuId || '0');
   const [engineBusy, setEngineBusy] = useState(false);
+  // ---- generation queue ----
+  // The queue is a browser-persisted list of request snapshots. Items run one
+  // at a time; editing the form after queueing never changes them.
+  const [queue, setQueue] = useState<GenerateQueueItem[]>(() => loadQueue());
+  const [queuePaused, setQueuePaused] = useState(false);
+  const [autoStartEngine, setAutoStartEngine] = useState<boolean>(persisted.autoStartEngine ?? false);
+  const [activeQueueItemId, setActiveQueueItemId] = useState<string | null>(null);
+  const queueRef = useRef<GenerateQueueItem[]>(queue);
+  const queuePausedRef = useRef(false);
+  const queueRunningRef = useRef(false);
+  const activeQueueItemIdRef = useRef<string | null>(null);
+  const runActiveRef = useRef(false);
+  const engineReadyRef = useRef(false);
+
   // job ids we are waiting on: the button stays disabled from the click until
   // the engine is actually up (or the job row reports a failure)
   const [startingJobId, setStartingJobId] = useState<string | null>(null);
@@ -236,6 +263,7 @@ function GeneratePageInner() {
   }, [gpuList, gpuId]);
 
   const startEngine = async () => {
+    if (engineBusy || startingJobId || engineStatus?.running || engineStatus?.engine?.status === 'stopping') return;
     setEngineBusy(true);
     try {
       const id = await ensureInferenceEngine(gpuId);
@@ -281,6 +309,13 @@ function GeneratePageInner() {
 
   // a row that is stopped but whose process is still alive shows as 'stopping' from the status route
   const isStopping = !!stoppingJobId || engineStatus?.engine?.status === 'stopping';
+  // Stopping the engine while a queue is draining would make every remaining
+  // item fail, so pause the queue and let the user resume after a restart.
+  useEffect(() => {
+    if (!isStopping) return;
+    setQueuePaused(true);
+    queuePausedRef.current = true;
+  }, [isStopping]);
   const isStarting =
     !isStopping && (engineBusy || !!startingJobId || (!!engineStatus?.engine && !engineStatus.running));
   const stoppingForMs = stoppingSince ? now - stoppingSince : isStopping ? 999_999 : 0;
@@ -326,6 +361,20 @@ function GeneratePageInner() {
     [modelArchs],
   );
   const ready = !!engineStatus?.running;
+
+  useEffect(() => {
+    engineReadyRef.current = ready;
+  }, [ready]);
+  useEffect(() => {
+    queueRef.current = queue;
+    saveQueue(queue);
+  }, [queue]);
+  useEffect(() => {
+    queuePausedRef.current = queuePaused;
+  }, [queuePaused]);
+  useEffect(() => {
+    activeQueueItemIdRef.current = activeQueueItemId;
+  }, [activeQueueItemId]);
 
   const [arch, setArch] = useState<string>(persisted.arch || 'zimage');
   const [model, setModel] = useState<{ [key: string]: any }>(persisted.model || {});
@@ -533,13 +582,54 @@ function GeneratePageInner() {
         results: results.slice(0, 60),
         sidebarOpen,
         sidebarWidth,
+        autoStartEngine,
         cards,
       };
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
     } catch {
       // storage full or unavailable: nothing to do
     }
-  }, [arch, model, sample, gpuId, results, sidebarOpen, sidebarWidth, cards]);
+  }, [arch, model, sample, gpuId, results, sidebarOpen, sidebarWidth, autoStartEngine, cards]);
+
+  // ---- queue state helpers -------------------------------------------------
+  const replaceQueue = (next: GenerateQueueItem[]) => {
+    queueRef.current = next;
+    setQueue(next);
+  };
+  const updateQueueItem = (id: string, patch: Partial<Omit<GenerateQueueItem, 'id' | 'createdAt'>>) => {
+    replaceQueue(patchQueueItem(queueRef.current, id, patch));
+  };
+  const removeQueueItem = (id: string) => {
+    replaceQueue(dropQueueItem(queueRef.current, id));
+  };
+  const clearWaitingQueue = () => {
+    const next = queueRef.current.filter(item => item.status !== 'pending');
+    if (next.length === queueRef.current.length) return;
+    replaceQueue(next);
+    setNotice('Cleared waiting generations. The active run will finish.');
+  };
+  const clearFailedQueue = () => {
+    const before = queueRef.current;
+    const next = before.filter(item => item.status !== 'error' && item.status !== 'interrupted');
+    if (next.length === before.length) return;
+    replaceQueue(next);
+    const removed = before.length - next.length;
+    setNotice(`Cleared ${removed} failed queue entr${removed === 1 ? 'y' : 'ies'}.`);
+  };
+  const retryQueueItem = (id: string) => {
+    updateQueueItem(id, { status: 'pending', error: undefined, requestId: undefined });
+  };
+  const loadQueueItemSettings = (item: GenerateQueueItem) => {
+    const model = { ...(item.model || {}) };
+    const nextArch = typeof model.arch === 'string' && model.arch ? model.arch : item.arch;
+    delete model.arch;
+    setArch(nextArch);
+    setModel(model);
+    setSample({ ...(item.sample || {}) });
+    setError(null);
+    setNotice('Loaded queued generation settings into the form.');
+  };
+
   const [frameIdx, setFrameIdx] = useState(0);
   const [frameCount, setFrameCount] = useState(1);
   const [hasFrames, setHasFrames] = useState(false);
@@ -613,10 +703,16 @@ function GeneratePageInner() {
 
   // one consumer for both a fresh /generate response and a /stream/{id}
   // reattach: everything the stage needs comes from the frames themselves
-  const consumeStream = async (res: Response, abort: AbortController) => {
+  const consumeStream = async (
+    res: Response,
+    abort: AbortController,
+    fallback: { arch: string; prompt: string },
+  ): Promise<{ resultCount: number; error: string | null }> => {
     let preview: PreviewInfo | null = null;
-    let startInfo: { arch: string; prompt: string } = { arch, prompt: sample.prompt || '' };
+    let startInfo: { arch: string; prompt: string } = { arch: fallback.arch, prompt: fallback.prompt };
     let resultSettings: ResultSettings | null = null;
+    let resultCount = 0;
+    let streamError: string | null = null;
     // only the first latent of a run pulls the stage to the preview; after
     // that the user may browse history and come back via the live tile
     let shownPreview = false;
@@ -627,7 +723,10 @@ function GeneratePageInner() {
         switch (header.type) {
           case 'start':
             preview = header.preview;
-            startInfo = { arch: header.model?.arch || arch, prompt: header.sample?.prompt ?? '' };
+            startInfo = {
+              arch: header.model?.arch || fallback.arch,
+              prompt: header.sample?.prompt ?? fallback.prompt,
+            };
             resultSettings =
               header.settings?.model && header.settings?.sample
                 ? (header.settings as ResultSettings)
@@ -680,13 +779,15 @@ function GeneratePageInner() {
               arch: startInfo.arch,
               settings: resultSettings ? snapshotSettings(resultSettings, header.seed) : undefined,
             };
+            resultCount += 1;
             setResults(r => (r.some(x => x.path === item.path) ? r : [item, ...r]));
             setSelected(item);
             setShowPreview(false);
             break;
           }
           case 'error':
-            setError(header.cancelled ? 'Cancelled' : header.message);
+            streamError = header.cancelled ? 'Cancelled' : header.message;
+            setError(streamError);
             break;
           case 'end':
             setStatusLine(header.status === 'done' ? 'Done' : header.status);
@@ -695,9 +796,11 @@ function GeneratePageInner() {
       },
       abort.signal,
     );
+    return { resultCount, error: streamError };
   };
 
   const beginRun = () => {
+    runActiveRef.current = true;
     setRunning(true);
     setError(null);
     setProgress(null);
@@ -715,6 +818,7 @@ function GeneratePageInner() {
   };
 
   const endRun = () => {
+    runActiveRef.current = false;
     setRunning(false);
     abortRef.current = null;
     requestIdRef.current = null;
@@ -726,18 +830,63 @@ function GeneratePageInner() {
     }
   };
 
-  const generate = async () => {
-    if (!ready || running || !engineJobId) return;
-    const abort = beginRun();
-    setStatusLine('Submitting');
-    previewSizeRef.current = sample.width && sample.height ? { width: sample.width, height: sample.height } : null;
-    const requestModel = { ...model, arch, loras: activeLoras };
+  const enqueueCurrent = () => {
+    const name = typeof model.name_or_path === 'string' ? model.name_or_path.trim() : '';
+    if (!name) {
+      setError('Choose a model before generating.');
+      return;
+    }
+    const requestModel = { ...model, arch, loras: activeLoras.map(lora => ({ ...lora })) };
     const requestSample = { ...sample, seed: sample.seed === '' ? -1 : sample.seed };
-    // fallback snapshot for an engine that does not echo `settings`
-    runRequestRef.current = { model: requestModel, sample: requestSample };
-    const body: { model: any; sample: any; stream: any } = {
+    const item = createQueueItem({
+      arch,
+      prompt: typeof sample.prompt === 'string' ? sample.prompt : '',
       model: requestModel,
       sample: requestSample,
+    });
+    replaceQueue(appendQueueItem(queueRef.current, item));
+    setError(null);
+    const ahead = queueRef.current.filter(entry => entry.status === 'pending' || entry.status === 'running').length - 1;
+    if (!ready) {
+      if (autoStartEngine) {
+        setNotice('Queued. Starting the engine; this generation runs when it is ready.');
+        if (!isStarting && !isStopping) void startEngine();
+      } else {
+        setNotice(
+          ahead > 0
+            ? `Queued behind ${ahead} other generation${ahead === 1 ? '' : 's'}. Start the engine to run them.`
+            : 'Queued. Start the engine to run it.',
+        );
+      }
+    } else if (running) {
+      setNotice(
+        ahead > 0
+          ? `Queued behind ${ahead} other generation${ahead === 1 ? '' : 's'}.`
+          : 'Queued. It starts when the current run finishes.',
+      );
+    } else if (queuePaused) {
+      setNotice('Queued. The queue is paused; resume it when ready.');
+    } else {
+      setNotice('Queued. Starting…');
+    }
+  };
+
+  const executeQueueItem = async (item: GenerateQueueItem): Promise<boolean> => {
+    if (!engineReadyRef.current || !engineJobId) return false;
+    activeQueueItemIdRef.current = item.id;
+    setActiveQueueItemId(item.id);
+    updateQueueItem(item.id, { status: 'running', error: undefined });
+    const abort = beginRun();
+    setStatusLine('Submitting');
+    previewSizeRef.current =
+      item.sample.width && item.sample.height
+        ? { width: Number(item.sample.width), height: Number(item.sample.height) }
+        : null;
+    // fallback snapshot for an engine that does not echo `settings`
+    runRequestRef.current = { model: item.model, sample: item.sample };
+    const body: { model: any; sample: any; stream: any } = {
+      model: item.model,
+      sample: item.sample,
       stream: { latents: 'raw', every_n_steps: 1, max_frames: 0 },
     };
     try {
@@ -745,17 +894,76 @@ function GeneratePageInner() {
       // remembered so a reload can reattach to this run
       const id = res.headers.get('x-request-id');
       if (id) {
+        updateQueueItem(item.id, { requestId: id });
         try {
           localStorage.setItem(ACTIVE_REQUEST_KEY, id);
         } catch {
           // storage unavailable
         }
       }
-      await consumeStream(res, abort);
+      const outcome = await consumeStream(res, abort, { arch: item.arch, prompt: item.prompt });
+      if (outcome.resultCount > 0 || outcome.error === 'Cancelled') {
+        removeQueueItem(item.id);
+        return outcome.resultCount > 0;
+      }
+      updateQueueItem(item.id, {
+        status: 'error',
+        error: outcome.error || 'Generation finished without a result',
+      });
+      return false;
     } catch (e: any) {
-      if (e?.name !== 'AbortError') setError(e?.message || String(e));
+      if (e?.name === 'AbortError') {
+        removeQueueItem(item.id);
+        return false;
+      }
+      const message = e?.message || String(e);
+      updateQueueItem(item.id, { status: 'error', error: message });
+      setError(message);
+      return false;
     } finally {
+      activeQueueItemIdRef.current = null;
+      setActiveQueueItemId(null);
       endRun();
+    }
+  };
+  const executeQueueItemRef = useRef(executeQueueItem);
+  executeQueueItemRef.current = executeQueueItem;
+
+  const pumpQueue = async () => {
+    if (queueRunningRef.current || queuePausedRef.current || !engineReadyRef.current || !engineJobId) return;
+    if (runActiveRef.current) return;
+    queueRunningRef.current = true;
+    try {
+      while (!queuePausedRef.current && engineReadyRef.current) {
+        if (runActiveRef.current) break;
+        const item = nextPendingQueueItem(queueRef.current);
+        if (!item) break;
+        await executeQueueItemRef.current(item);
+      }
+    } finally {
+      queueRunningRef.current = false;
+      // A Generate click can land between the loop's last check and this
+      // finally block. Pick that item up rather than leaving it pending.
+      if (!queuePausedRef.current && engineReadyRef.current && nextPendingQueueItem(queueRef.current)) {
+        setTimeout(() => void pumpQueueRef.current(), 0);
+      }
+    }
+  };
+  const pumpQueueRef = useRef(pumpQueue);
+  pumpQueueRef.current = pumpQueue;
+
+  const startEngineAndRunQueue = () => {
+    setQueuePaused(false);
+    queuePausedRef.current = false;
+    if (ready || isStarting || isStopping || engineBusy) return;
+    void startEngine();
+  };
+
+  const handleToggleAutoStart = (value: boolean) => {
+    setAutoStartEngine(value);
+    if (value && !ready && !isStarting && !isStopping && nextPendingQueueItem(queueRef.current)) {
+      setNotice('Starting the engine for the queued generations.');
+      void startEngine();
     }
   };
 
@@ -763,7 +971,7 @@ function GeneratePageInner() {
   // run started from another tab): replays its frames, then follows live
   const attachedRef = useRef<Set<string>>(new Set());
   const attachTo = async (id: string) => {
-    if (running || attachedRef.current.has(id)) return;
+    if (running || runActiveRef.current || attachedRef.current.has(id)) return;
     attachedRef.current.add(id);
     const abort = beginRun();
     requestIdRef.current = id;
@@ -771,7 +979,15 @@ function GeneratePageInner() {
     try {
       const res = await fetch(proxy(`stream/${id}`), { headers: authHeaders(), signal: abort.signal });
       if (!res.ok) throw new Error(res.status === 404 ? 'previous generation is gone' : `HTTP ${res.status}`);
-      await consumeStream(res, abort);
+      const outcome = await consumeStream(res, abort, { arch, prompt: sample.prompt || '' });
+      // A reload marks the in-flight queue row interrupted. If its request is
+      // still alive and produced a result, clear the row instead of asking the
+      // user to retry a generation that already completed.
+      if (outcome.resultCount > 0) {
+        const before = queueRef.current;
+        const next = before.filter(entry => !(entry.status === 'interrupted' && entry.requestId === id));
+        if (next.length !== before.length) replaceQueue(next);
+      }
     } catch (e: any) {
       if (e?.name !== 'AbortError') setError(e?.message || String(e));
     } finally {
@@ -801,6 +1017,15 @@ function GeneratePageInner() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [ready, running, busyRequestId]);
 
+  // Start queued work whenever the engine is ready and nothing else is
+  // running. The pump itself owns the loop; this effect only kicks it.
+  useEffect(() => {
+    if (!ready || running || busyRequestId || queuePaused) return;
+    if (!nextPendingQueueItem(queue)) return;
+    void pumpQueueRef.current();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [ready, running, busyRequestId, queuePaused, queue]);
+
   // engine busy with a run we could not attach to (e.g. an engine older than
   // /stream): still let the user cancel it
   const cancelBusy = async () => {
@@ -812,14 +1037,15 @@ function GeneratePageInner() {
     }
   };
 
-  // ctrl/cmd+enter anywhere on the page generates (the prompt textarea included)
-  const generateRef = useRef(generate);
-  generateRef.current = generate;
+  // ctrl/cmd+enter anywhere on the page queues the current settings (the
+  // prompt textarea included)
+  const enqueueRef = useRef(enqueueCurrent);
+  enqueueRef.current = enqueueCurrent;
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Enter' && (e.ctrlKey || e.metaKey) && !e.repeat) {
         e.preventDefault();
-        generateRef.current();
+        enqueueRef.current();
       }
     };
     window.addEventListener('keydown', onKey);
@@ -835,6 +1061,12 @@ function GeneratePageInner() {
         // engine gone; abort below still tears the stream down
       }
     }
+    if (activeQueueItemIdRef.current) {
+      removeQueueItem(activeQueueItemIdRef.current);
+      setQueuePaused(true);
+      queuePausedRef.current = true;
+      setNotice('Queue paused after cancelling the active generation.');
+    }
     abortRef.current?.abort();
   };
 
@@ -843,19 +1075,30 @@ function GeneratePageInner() {
     progress?.total && progress.total > 0
       ? Math.min(100, Math.max(0, Math.round((progress.step / progress.total) * 100)))
       : null;
-  const footerStatus = running
-    ? statusLine || 'Generating'
-    : error
-      ? error
-      : ready
-        ? health?.current
-          ? `Generating ${health.current.arch}`
-          : health?.active?.arch
-            ? `Idle - ${health.active.arch} (${health.active.model?.name_or_path || ''})`
-            : 'Idle - no model loaded'
-        : engineStatus?.engine
-          ? `Engine ${engineStatus.engine.status}`
-          : 'Engine off';
+  const counts = queueCounts(queue);
+  const queueNote = [
+    queuePaused && counts.active ? 'queue paused' : null,
+    counts.pending ? `${counts.pending} queued` : null,
+    counts.error ? `${counts.error} failed` : null,
+    counts.interrupted ? `${counts.interrupted} interrupted` : null,
+  ]
+    .filter(Boolean)
+    .join(' · ');
+  const footerStatus = `${
+    running
+      ? statusLine || 'Generating'
+      : error
+        ? error
+        : ready
+          ? health?.current
+            ? `Generating ${health.current.arch}`
+            : health?.active?.arch
+              ? `Idle - ${health.active.arch} (${health.active.model?.name_or_path || ''})`
+              : 'Idle - no model loaded'
+          : engineStatus?.engine
+            ? `Engine ${engineStatus.engine.status}`
+            : 'Engine off'
+  }${!running && queueNote ? ` · ${queueNote}` : ''}`;
   const vram = health?.vram
     ? `${(health.vram.used / 1e9).toFixed(1)} / ${(health.vram.total / 1e9).toFixed(0)} GB`
     : null;
@@ -901,77 +1144,57 @@ function GeneratePageInner() {
                 {engineBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Square className="w-4 h-4" />} Stop
               </Button>
             </>
-          ) : null}
+          ) : isStarting ? (
+            <>
+              <span className="text-amber-300 flex items-center gap-1 min-w-0">
+                <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                <span className="truncate">
+                  {engineStatus?.engine?.status === 'running'
+                    ? 'Engine loading…'
+                    : engineStatus?.engine
+                      ? `Engine ${engineStatus.engine.status}…`
+                      : 'Starting engine…'}
+                </span>
+              </span>
+              {startingSince !== null && now - startingSince > 5000 && (
+                <Button
+                  onClick={cancelStart}
+                  className="px-2 py-1 rounded-md bg-gray-800 hover:bg-gray-700 text-gray-200"
+                >
+                  Cancel
+                </Button>
+              )}
+            </>
+          ) : (
+            <>
+              <span className="text-gray-400">Engine off</span>
+              {!isMac() && gpuList.length > 0 && (
+                <select
+                  value={gpuId}
+                  onChange={e => setGpuId(e.target.value)}
+                  className="max-w-[7rem] sm:max-w-[13rem] bg-gray-800 text-gray-200 rounded-md px-2 py-1 border border-gray-700 text-xs"
+                  title="GPU for the inference engine"
+                >
+                  {gpuList.map(g => (
+                    <option key={g.index} value={`${g.index}`}>
+                      GPU #{g.index} {g.name}
+                    </option>
+                  ))}
+                </select>
+              )}
+              <Button
+                onClick={startEngine}
+                disabled={engineBusy}
+                className="px-2 py-1 rounded-md bg-blue-700 hover:bg-blue-600 disabled:opacity-60 text-white flex items-center gap-1"
+              >
+                {engineBusy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Play className="w-4 h-4" />} Start engine
+              </Button>
+            </>
+          )}
         </div>
       </TopBar>
       <MainContent belowTopBar className="overflow-hidden">
-        {!ready && (
-          <div className="absolute inset-0 z-20 flex items-center justify-center p-4">
-            <div className="bg-gray-900/95 backdrop-blur border border-gray-700 rounded-2xl shadow-2xl px-8 py-8 max-w-md w-full text-center">
-              <div className="mx-auto w-16 h-16 rounded-full bg-blue-500/10 flex items-center justify-center mb-4">
-                <Sparkles className="w-8 h-8 text-blue-400" />
-              </div>
-              <h2 className="text-lg text-gray-100 font-semibold mb-2">Inference Engine</h2>
-              <p className="text-sm text-gray-400 mb-6">
-                {isStarting
-                  ? 'The engine is starting. Model options appear once its server is up.'
-                  : 'Start the inference engine on a GPU to generate images, video, and audio with any model.'}
-              </p>
-              {isStarting ? (
-                <div className="flex flex-col gap-2">
-                  <Button
-                    disabled
-                    className="w-full px-3 py-2 rounded-md bg-blue-900 text-white/70 flex items-center justify-center gap-2 cursor-wait"
-                  >
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    {engineStatus?.engine?.status === 'running'
-                      ? 'Engine loading…'
-                      : engineStatus?.engine
-                        ? `Engine ${engineStatus.engine.status}…`
-                        : 'Starting engine…'}
-                  </Button>
-                  {engineStatus?.engine?.status === 'queued' && (
-                    <div className="text-[11px] text-gray-500">
-                      Waiting for the GPU queue to pick the job up. If the queue is stopped, start it from the Queue
-                      page or cancel here.
-                    </div>
-                  )}
-                  {startingSince !== null && now - startingSince > 5000 && (
-                    <Button
-                      onClick={cancelStart}
-                      className="w-full px-3 py-1.5 rounded-md bg-gray-800 hover:bg-gray-700 text-gray-200 text-sm"
-                    >
-                      Cancel
-                    </Button>
-                  )}
-                </div>
-              ) : (
-                <div className="flex flex-col gap-3">
-                  {!isMac() && (
-                    <select
-                      value={gpuId}
-                      onChange={e => setGpuId(e.target.value)}
-                      className="w-full bg-gray-800 text-gray-200 rounded-md px-3 py-2 border border-gray-700"
-                    >
-                      {gpuList.map(g => (
-                        <option key={g.index} value={`${g.index}`}>
-                          GPU #{g.index} {g.name}
-                        </option>
-                      ))}
-                    </select>
-                  )}
-                  <Button
-                    onClick={startEngine}
-                    className="w-full px-3 py-2 rounded-md bg-blue-700 hover:bg-blue-600 text-white flex items-center justify-center gap-2"
-                  >
-                    <Play className="w-4 h-4" /> Start engine
-                  </Button>
-                </div>
-              )}
-            </div>
-          </div>
-        )}
-        <div className={`absolute inset-0 pb-9 flex ${ready ? '' : 'opacity-30 pointer-events-none select-none'}`}>
+        <div className="absolute inset-0 pb-9 flex">
           {/* ---- center: stage + history strip ---- */}
           <div className="flex-1 min-w-0 flex flex-col">
             <div className="flex-1 min-h-0 relative bg-black/40 m-2 mb-0 rounded-xl border border-gray-800 overflow-hidden">
@@ -1063,7 +1286,11 @@ function GeneratePageInner() {
                   </div>
                 )}
                 {!running && !hasFrames && (
-                  <div className="absolute text-gray-600 text-sm">Your generation will appear here</div>
+                  <div className="absolute text-gray-600 text-sm text-center px-4">
+                    {ready
+                      ? 'Your generation will appear here'
+                      : 'Queue a generation, then start the engine when you are ready'}
+                  </div>
                 )}
               </div>
 
@@ -1249,6 +1476,36 @@ function GeneratePageInner() {
               className={`h-full flex flex-col border-l border-gray-800 bg-gray-900/60 ${sidebarOpen ? '' : 'hidden'}`}
             >
               <div className="compact-form flex-1 min-h-0 overflow-y-auto p-2 space-y-2">
+                <GenerateQueueCard
+                  queue={queue}
+                  counts={counts}
+                  open={cardOpen('queue')}
+                  onToggle={() => toggleCard('queue')}
+                  engineReady={ready}
+                  engineStarting={isStarting}
+                  engineBusy={engineBusy}
+                  paused={queuePaused}
+                  autoStartEngine={autoStartEngine}
+                  progressPercent={progressPercent}
+                  activeItemId={activeQueueItemId}
+                  onPause={() => {
+                    setQueuePaused(true);
+                    queuePausedRef.current = true;
+                    setNotice('Queue will pause after the current generation.');
+                  }}
+                  onResume={() => {
+                    setQueuePaused(false);
+                    queuePausedRef.current = false;
+                    setNotice('Queue resumed.');
+                  }}
+                  onStartEngineAndRun={startEngineAndRunQueue}
+                  onToggleAutoStart={handleToggleAutoStart}
+                  onClearWaiting={clearWaitingQueue}
+                  onClearFailed={clearFailedQueue}
+                  onRemove={removeQueueItem}
+                  onRetry={retryQueueItem}
+                  onLoadSettings={loadQueueItemSettings}
+                />
                 <Card
                   title="Model"
                   subtitle={entry?.label || arch}
@@ -1260,7 +1517,6 @@ function GeneratePageInner() {
                     value={arch}
                     onChange={v => applyArch(v as string)}
                     options={archOptions}
-                    disabled={!ready}
                   />
                   <CreatableSelectInput
                     label="Name or Path"
@@ -1545,12 +1801,20 @@ function GeneratePageInner() {
               {/* always-visible action bar */}
               <div className="shrink-0 p-2 border-t border-gray-800 bg-gray-900 flex gap-2">
                 <Button
-                  onClick={generate}
-                  disabled={!ready || running || !model.name_or_path}
+                  onClick={enqueueCurrent}
+                  disabled={!model.name_or_path}
                   className="flex-1 px-3 py-1.5 rounded-md bg-blue-700 hover:bg-blue-600 disabled:opacity-40 text-white text-sm flex items-center justify-center gap-2"
-                  title="Ctrl/Cmd + Enter"
+                  title={
+                    ready
+                      ? 'Queue this generation (Ctrl/Cmd + Enter)'
+                      : 'Queue this generation; it runs when the engine starts'
+                  }
                 >
-                  {running ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />} Generate
+                  {ready && !running ? <Sparkles className="w-4 h-4" /> : <Plus className="w-4 h-4" />}
+                  {ready && !running ? 'Generate' : 'Queue'}
+                  {counts.active > 0 && (
+                    <span className="rounded-full bg-blue-900/70 px-1.5 text-[10px] tabular-nums">{counts.active}</span>
+                  )}
                 </Button>
                 {running && (
                   <Button onClick={cancel} className="px-3 py-2 rounded-md bg-gray-700 hover:bg-gray-600 text-white">
