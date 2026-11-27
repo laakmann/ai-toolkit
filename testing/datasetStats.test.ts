@@ -4,7 +4,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { collectDatasetStats, getDatasetStats } from '../ui/src/server/datasetStats.ts';
-import { formatBytes } from '../ui/src/utils/basic.ts';
+import { formatBytes } from '../ui/src/utils/formatBytes.ts';
 
 async function writeFile(filePath: string, bytes: number) {
   await fs.mkdir(path.dirname(filePath), { recursive: true });
