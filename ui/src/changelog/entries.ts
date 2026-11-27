@@ -4,6 +4,22 @@ export const CHANGELOG_REPO_URL = 'https://github.com/laakmann/ai-toolkit';
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    id: 'generate-lora-strength-progress-sidebar',
+    title: 'Generate: negative LoRA strengths, live progress, and a resizable sidebar',
+    summary:
+      'LoRA strength fields now accept negative values without losing the minus sign, a running generation shows its completion percentage, and the settings sidebar can be dragged wider so long LoRA filenames are readable.',
+    bullets: [
+      'The LoRA strength field is a text input that keeps partial drafts such as `-` and `-0.` while editing, then commits the number when it is complete. Arrow Up/Down still nudges by 0.05.',
+      'While rendering, the stage shows a large percentage until the first latent frame arrives, then a small corner badge; the running history thumbnail and footer also show the percentage.',
+      'Drag the sidebar edge to resize it between 280 and 640 px. The width is remembered across reloads; double-click the edge or press Home to reset it to 340 px.',
+    ],
+    date: '2026-11-27',
+    kind: 'feature',
+    area: 'ui',
+    commits: ['f94e4adc'],
+    where: [{ label: 'Generate', href: '/generate' }],
+  },
+  {
     id: 'job-storage-usage',
     title: 'Jobs show how much disk space they use',
     summary:
