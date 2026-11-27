@@ -20,7 +20,7 @@ After committing a deployable or user-facing change (new feature, behavior chang
 Notes:
 
 - Do not edit `ui/src/changelog/commits.generated.ts` by hand; regenerate it.
-- The generator compares `HEAD` against `upstream/main` (currently v0.13.42 at `4a7f2853`). Pass `--base <commit>` if the upstream remote is unavailable.
+- The generator compares `HEAD` against `upstream/main` (currently v0.13.43 at `89680b0e`). Pass `--base <commit>` if the upstream remote is unavailable.
 - Chores, tests, docs-only changes, and internal refactors do not need a highlight. `--check` enforces coverage for `feat`, `fix`, and `perf` commits.
 - Commits scoped `changelog` are ignored so the changelog does not list itself.
 - If a `feat`/`fix`/`perf` change is intentionally not user-facing, add a short highlight anyway or update the generator’s ignored set with a comment explaining why.
