@@ -4,6 +4,27 @@ export const CHANGELOG_REPO_URL = 'https://github.com/laakmann/ai-toolkit';
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    id: 'generate-queue-and-engine-off-review',
+    title: 'Generate: queue requests, auto-start the engine, and review results while it is off',
+    summary:
+      'Generate now accepts new requests while a generation is running or the engine is stopped. Each request is a saved snapshot, the queue survives a reload, and results plus prompts stay browsable without an engine.',
+    bullets: [
+      'Clicking **Generate** snapshots the prompt, model, LoRAs, strengths, size, seed, and sampling settings. If the engine is idle the item starts immediately; otherwise it waits in a queue instead of being rejected.',
+      'The sidebar has a Queue card with per-item status, progress, **Load** (restore a snapshot into the form), retry, remove, clear waiting, clear failed, and pause/resume.',
+      'Queued items are stored in the browser and survive reloads. An item that was running when the tab closed becomes `interrupted` rather than being submitted twice; reattaching to the live engine request clears it when the result arrives.',
+      'The queue starts automatically when the engine becomes ready. **Start engine & run queue** starts the engine behind the normal GPU queue, or enable **Start the engine automatically when I queue** to do that on enqueue.',
+      'The blocking engine-off modal is gone. The top bar shows Engine off with a GPU picker and Start engine button, and the history, selected image, prompt, Reuse settings, and delete actions remain usable without an engine.',
+    ],
+    date: '2026-11-27',
+    kind: 'feature',
+    area: 'ui',
+    commits: ['c43320b3'],
+    where: [
+      { label: 'Generate', href: '/generate' },
+      { label: 'Documents: queueing generations', href: '/docs?a=generate-queue' },
+    ],
+  },
+  {
     id: 'generate-lora-strength-progress-sidebar',
     title: 'Generate: negative LoRA strengths, live progress, and a resizable sidebar',
     summary:
@@ -91,7 +112,7 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
     summary:
       'A mixed dataset no longer forces every correlated trait onto every image. `slider.per_dataset_traits` lets each dataset select the traits that are legible in its crops, so a wide frame stops contributing a noise direction to a trait hold. The Slider section also moved out of the narrow top column into a full-width section with one row per trait and reorder controls.',
     bullets: [
-      '`slider.per_dataset_traits: true` makes a dataset\'s `slider_traits` list decide which correlated traits apply to its images. Unset means all traits, `[]` means none, and a list means only those. Off by default, so existing jobs behave exactly as before.',
+      "`slider.per_dataset_traits: true` makes a dataset's `slider_traits` list decide which correlated traits apply to its images. Unset means all traits, `[]` means none, and a list means only those. Off by default, so existing jobs behave exactly as before.",
       'A trait that no image in the batch carries is dropped for that step, which removes its two frozen rows as well — a small VRAM win on mixed batches.',
       '`slider/corr` and `slider/corr_left` are averaged over the items a trait applies to, so a mixed batch no longer blends a legible crop with a frame that has no trait. The trainer warns at startup about unknown names, unnamed traits, and traits no dataset selects.',
       'The Slider section is now a full-width card between the top columns and Training, with the scalar fields laid out in columns instead of one tall stack.',
@@ -147,10 +168,7 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
     kind: 'feature',
     area: 'training',
     commits: ['0f0cebfc'],
-    configKeys: [
-      'slider.correlated_traits.target_correlation',
-      'slider.correlated_traits.strength_range',
-    ],
+    configKeys: ['slider.correlated_traits.target_correlation', 'slider.correlated_traits.strength_range'],
     where: [
       { label: 'New Job → Concept Slider', href: '/jobs/new' },
       { label: 'Documents → Slider training', href: '/docs?a=slider-training' },
@@ -200,11 +218,7 @@ export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
     kind: 'feature',
     area: 'training',
     commits: ['a9586e3e'],
-    configKeys: [
-      'slider.correlated_traits',
-      'slider.correlated_traits.mode',
-      'slider.correlated_traits.strength',
-    ],
+    configKeys: ['slider.correlated_traits', 'slider.correlated_traits.mode', 'slider.correlated_traits.strength'],
     where: [
       { label: 'New Job → Concept Slider', href: '/jobs/new' },
       { label: 'Documents → Slider training', href: '/docs?a=slider-training' },

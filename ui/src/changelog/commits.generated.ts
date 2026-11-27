@@ -5,12 +5,14 @@ import type { ChangelogCommit, ChangelogRange } from './types';
 export const CHANGELOG_BASE: ChangelogRange = {
   baseCommit: "4a7f28532ed6fe81d9f8c00718878bb3b8739015",
   baseVersion: "0.13.42",
-  headCommit: "f94e4adc2a31aa51ea5eb2aa0a39b4bdba0c9d03",
+  headCommit: "c43320b3b5ee0a9890999f41bca733e2014a3a28",
   branch: "test",
   generatedAt: "2026-11-27",
 };
 
 export const CHANGELOG_COMMITS: ChangelogCommit[] = [
+  { hash: "c43320b3b5ee0a9890999f41bca733e2014a3a28", shortHash: "c43320b3", date: "2026-11-27", type: "feat", scope: "generate", subject: "queue generations and allow engine-off review" },
+  { hash: "1a8039888af62650d3a2f4009e87cf31878e9228", shortHash: "1a803988", date: "2026-11-27", type: "chore", scope: "changelog", subject: "record Generate LoRA, progress, and sidebar improvements" },
   { hash: "f94e4adc2a31aa51ea5eb2aa0a39b4bdba0c9d03", shortHash: "f94e4adc", date: "2026-11-27", type: "feat", scope: "generate", subject: "fix negative LoRA strengths and add render progress" },
   { hash: "b5ed7794b36b616e2d48e6a9b70b4ce32f6b481b", shortHash: "b5ed7794", date: "2026-11-26", type: "chore", scope: "changelog", subject: "record job storage usage" },
   { hash: "0f1e0ac5b3e992344e228935b197a8d46ee5b343", shortHash: "0f1e0ac5", date: "2026-11-26", type: "feat", scope: "ui", subject: "show job storage in queue and overview" },
