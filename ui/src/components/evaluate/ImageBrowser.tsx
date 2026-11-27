@@ -262,7 +262,7 @@ export default function ImageBrowser({
                   <div className="relative aspect-square bg-gray-950">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
                     <img
-                      src={`/api/img/${encodeFilePathForUrl(image.path)}?thumb=1`}
+                      src={`/api/img/${encodeFilePathForUrl(image.path, 'thumb=1')}`}
                       alt={image.filename}
                       loading="lazy"
                       className="absolute inset-0 w-full h-full object-cover"

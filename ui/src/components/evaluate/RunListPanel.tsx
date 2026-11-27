@@ -65,7 +65,7 @@ export default function RunListPanel({
                 <div className="relative">
                   {/* eslint-disable-next-line @next/next/no-img-element */}
                   <img
-                    src={`/api/img/${encodeFilePathForUrl(run.source_image_path)}?thumb=1`}
+                    src={`/api/img/${encodeFilePathForUrl(run.source_image_path, 'thumb=1')}`}
                     alt="target"
                     loading="lazy"
                     className="w-11 h-11 rounded object-cover bg-gray-950"

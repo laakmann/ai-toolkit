@@ -147,7 +147,7 @@ export default function ActivityPanel({
               <div className="flex items-center gap-2">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
                 <img
-                  src={`/api/img/${encodeFilePathForUrl(item.imagePath)}?thumb=1`}
+                  src={`/api/img/${encodeFilePathForUrl(item.imagePath, 'thumb=1')}`}
                   alt={item.imageName}
                   loading="lazy"
                   className="w-9 h-9 rounded object-cover bg-gray-950 shrink-0"
