@@ -12,6 +12,8 @@ import { CgSpinner } from 'react-icons/cg';
 import useGPUInfo from '@/hooks/useGPUInfo';
 import { openConfirm } from '@/components/ConfirmModal';
 import { deleteJob, getTotalSteps, stopJob } from '@/utils/jobs';
+import { formatBytes } from '@/utils/basic';
+import type { JobWithStorage } from '@/types';
 import { Trash2 } from 'lucide-react';
 import HoverPreview from '@/components/HoverPreview';
 import JobNotesModal from '@/components/JobNotesModal';
@@ -25,7 +27,12 @@ interface JobsTableProps {
 }
 
 export default function JobsTable({ onlyActive = false, job_type = null }: JobsTableProps) {
-  const { jobs, status, refreshJobs } = useJobsList({ onlyActive, reloadInterval: 5000, job_type });
+  const { jobs, status, refreshJobs } = useJobsList({
+    onlyActive,
+    reloadInterval: 5000,
+    job_type,
+    includeStorage: true,
+  });
   const { queues, status: queueStatus, refreshQueues } = useQueueList();
   const { gpuList, isGPUInfoLoaded } = useGPUInfo();
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
@@ -206,6 +213,18 @@ export default function JobsTable({ onlyActive = false, job_type = null }: JobsT
         if (row.status === 'running') statusClass = 'text-blue-400';
 
         return <span className={statusClass}>{row.status}</span>;
+      },
+    },
+    {
+      title: 'Storage',
+      key: 'storage',
+      className: 'w-[7rem] whitespace-nowrap',
+      render: row => {
+        const storage = (row as JobWithStorage).storage;
+        if (!storage?.exists) {
+          return <span className="text-gray-600">&mdash;</span>;
+        }
+        return <span className="text-gray-300">{formatBytes(storage.total_bytes)}</span>;
       },
     },
     {

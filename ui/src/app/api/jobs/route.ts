@@ -3,6 +3,7 @@ import prisma from '@/server/prisma';
 import { isMac } from '@/helpers/basic';
 import { cached } from '@/server/apiCache';
 import { getTrainingFolder } from '@/server/settings';
+import { getJobStorage } from '@/server/jobStorage';
 import path from 'path';
 import fs from 'fs';
 import { hasSampleMedia } from '@/utils/sampleRounds';
@@ -14,20 +15,38 @@ export async function GET(request: Request) {
   const job_ref = searchParams.get('job_ref');
   const job_type = searchParams.get('job_type');
   const only_active = searchParams.get('only_active');
+  const include_storage = searchParams.get('include_storage') === 'true';
+
+  // Size lookups are opt-in: most `/api/jobs` callers only need the rows, and
+  // walking every job folder on each poll would be wasted I/O for them.
+  let trainingRootPromise: Promise<string> | null = null;
+  const attachStorage = async (job: any) => {
+    if (!include_storage || !job) return job;
+    try {
+      trainingRootPromise ??= getTrainingFolder();
+      const trainingRoot = await trainingRootPromise;
+      const storage = await getJobStorage(path.join(trainingRoot, job.name));
+      return { ...job, storage };
+    } catch (error) {
+      // A failed disk scan must not hide the job row.
+      console.error(`Failed to read storage for job ${job.name}:`, error);
+      return job;
+    }
+  };
 
   try {
     if (id) {
       const job = await prisma.job.findUnique({
         where: { id },
       });
-      return NextResponse.json(job);
+      return NextResponse.json(await attachStorage(job));
     }
     if (job_ref) {
       const job = await prisma.job.findFirst({
         where: { job_ref },
         orderBy: { updated_at: 'desc' },
       });
-      return NextResponse.json(job);
+      return NextResponse.json(await attachStorage(job));
     }
 
     const where: any = {};
@@ -46,14 +65,14 @@ export async function GET(request: Request) {
         5000,
         { job_type },
       );
-      return NextResponse.json({ jobs: jobs });
+      return NextResponse.json({ jobs: await Promise.all(jobs.map(attachStorage)) });
     }
 
     const jobs = await prisma.job.findMany({
       where,
       orderBy: { created_at: 'desc' },
     });
-    return NextResponse.json({ jobs: jobs });
+    return NextResponse.json({ jobs: await Promise.all(jobs.map(attachStorage)) });
   } catch (error) {
     console.error(error);
     return NextResponse.json({ error: 'Failed to fetch training data' }, { status: 500 });

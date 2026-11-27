@@ -1,22 +1,24 @@
 'use client';
 
 import { useRef, useState } from 'react';
-import { Job } from '@prisma/client';
 import { apiClient } from '@/utils/api';
 import usePollLoop from '@/hooks/usePollLoop';
+import type { JobWithStorage } from '@/types';
 
 type UseJobsListProps = {
   onlyActive?: boolean;
   reloadInterval?: number | null;
   job_type?: string | null;
+  includeStorage?: boolean;
 };
 
 export default function useJobsList({
   onlyActive = false,
   reloadInterval = null,
   job_type = null,
+  includeStorage = false,
 }: UseJobsListProps = {}) {
-  const [jobs, setJobs] = useState<Job[]>([]);
+  const [jobs, setJobs] = useState<JobWithStorage[]>([]);
   const [status, setStatus] = useState<'idle' | 'loading' | 'success' | 'error'>('idle');
   const isFetchingRef = useRef(false);
 
@@ -30,6 +32,9 @@ export default function useJobsList({
     }
     if (onlyActive) {
       params.only_active = 'true';
+    }
+    if (includeStorage) {
+      params.include_storage = 'true';
     }
     return apiClient
       .get('/api/jobs', { params })

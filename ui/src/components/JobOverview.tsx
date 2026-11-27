@@ -5,7 +5,21 @@ import GPUWidget from '@/components/GPUWidget';
 import CPUWidget from '@/components/CPUWidget';
 import FilesWidget from '@/components/FilesWidget';
 import { getTotalSteps } from '@/utils/jobs';
-import { Cpu, HardDrive, Info, Gauge, Download, Maximize2, Minimize2, Search, ArrowDownToLine, WrapText } from 'lucide-react';
+import { formatBytes } from '@/utils/basic';
+import type { JobWithStorage } from '@/types';
+import {
+  Cpu,
+  HardDrive,
+  Database,
+  Info,
+  Gauge,
+  Download,
+  Maximize2,
+  Minimize2,
+  Search,
+  ArrowDownToLine,
+  WrapText,
+} from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import useJobLog from '@/hooks/useJobLog';
 import { Virtuoso, VirtuosoHandle } from 'react-virtuoso';
@@ -34,6 +48,7 @@ export default function JobOverview({ job }: JobOverviewProps) {
   const totalSteps = getTotalSteps(job);
   const progress = (job.step / totalSteps) * 100;
   const isStopping = job.stop && job.status === 'running';
+  const storage = (job as JobWithStorage).storage;
 
   const logLines: string[] = useMemo(() => {
     // Log is already terminal-rendered by useJobLog — one entry per line.
@@ -168,6 +183,26 @@ export default function JobOverview({ job }: JobOverviewProps) {
                 <p className="text-sm font-medium text-gray-200">{job.speed_string == '' ? '?' : job.speed_string}</p>
               </div>
             </div>
+
+            {storage?.exists && (
+              <div className="flex items-center space-x-4 md:col-span-3">
+                <Database className="w-5 h-5 text-cyan-600 dark:text-cyan-400" />
+                <div className="flex flex-wrap gap-x-8 gap-y-1">
+                  <div>
+                    <p className="text-xs text-gray-400">Checkpoints</p>
+                    <p className="text-sm font-medium text-gray-200">{formatBytes(storage.checkpoints_bytes)}</p>
+                  </div>
+                  <div>
+                    <p className="text-xs text-gray-400">Sample output</p>
+                    <p className="text-sm font-medium text-gray-200">{formatBytes(storage.samples_bytes)}</p>
+                  </div>
+                  <div>
+                    <p className="text-xs text-gray-400">Total</p>
+                    <p className="text-sm font-medium text-gray-200">{formatBytes(storage.total_bytes)}</p>
+                  </div>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Log viewer */}

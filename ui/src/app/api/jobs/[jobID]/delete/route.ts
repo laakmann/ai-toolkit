@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import prisma from '@/server/prisma';
 import { getTrainingFolder } from '@/server/settings';
+import { invalidateJobStorage } from '@/server/jobStorage';
 import path from 'path';
 import fs from 'fs';
 
@@ -20,6 +21,7 @@ export async function GET(request: NextRequest, { params }: { params: { jobID: s
 
   // force:true makes this a no-op if the folder is already gone
   await fs.promises.rm(trainingFolder, { recursive: true, force: true });
+  invalidateJobStorage(trainingFolder);
 
   await prisma.job.delete({
     where: { id: jobID },

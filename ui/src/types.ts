@@ -1,3 +1,5 @@
+import type { Job } from '@prisma/client';
+
 /**
  * GPU API response
  */
@@ -525,6 +527,19 @@ export interface GroupedSelectOption {
 }
 
 export type JobStatus = 'queued' | 'running' | 'stopping' | 'stopped' | 'completed' | 'error';
+
+/** Disk usage for one job folder, broken into checkpoints and sample output. */
+export interface JobStorage {
+  exists: boolean;
+  checkpoints_bytes: number;
+  samples_bytes: number;
+  total_bytes: number;
+}
+
+export type JobWithStorage = Job & {
+  /** Present when the jobs API was called with include_storage=true. */
+  storage?: JobStorage;
+};
 
 export interface JobNotesSummary {
   summary: string;
